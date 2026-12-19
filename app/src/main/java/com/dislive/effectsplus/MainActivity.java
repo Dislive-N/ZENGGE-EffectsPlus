@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private boolean connecting = false;
     private boolean gattConnected = false;
     private boolean connectAfterPermission = false;
+    private boolean connectKnownMacAfterPermission = false;
     private boolean scanning = false;
     private boolean targetFound = false;
 
@@ -210,7 +211,12 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(scanButton, fullWidthParams(dp(52)));
-        TextView scanHint = text("Поиск идёт до 25 секунд. Приложение показывает все найденные BLE-устройства, даже если у них нет имени.", 12, MUTED, false);
+
+        Button knownMacButton = primaryButton("Подключиться по MAC контроллера");
+        knownMacButton.setOnClickListener(v -> connectKnownMacAction());
+        content.addView(knownMacButton, fullWidthParams(dp(52)));
+
+        TextView scanHint = text("Поиск идёт до 25 секунд. Приложение показывает все найденные BLE-устройства, даже если у них нет имени. Если поиск не видит контроллер, попробуй подключение по его сохранённому MAC.", 12, MUTED, false);
         scanHint.setPadding(dp(2), dp(8), dp(2), dp(8));
         content.addView(scanHint);
 
@@ -310,6 +316,41 @@ public class MainActivity extends Activity {
 
     private void updateDeviceButton() {
         if (scanButton != null) scanButton.setText(deviceActionText());
+    }
+
+    private void connectKnownMacAction() {
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            connectKnownMacAfterPermission = true;
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH);
+            return;
+        }
+        connectKnownMacNow();
+    }
+
+    private void connectKnownMacNow() {
+        try {
+            BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+            if (adapter == null) {
+                setConnectionStatus("Bluetooth недоступен", "Не удалось получить Bluetooth-адаптер телефона.", false);
+                return;
+            }
+            if (!adapter.isEnabled()) {
+                setConnectionStatus("Bluetooth выключен", "Включи Bluetooth и повтори подключение.", false);
+                return;
+            }
+            targetDevice = adapter.getRemoteDevice("08:65:F0:BE:3F:54");
+            targetFound = true;
+            connectToTarget();
+        } catch (IllegalArgumentException e) {
+            setConnectionStatus("Неверный MAC-адрес", "Проверь сохранённый адрес контроллера 08:65:F0:BE:3F:54.", false);
+        } catch (SecurityException e) {
+            setConnectionStatus("Нет разрешения Bluetooth", "Разреши приложению доступ к устройствам поблизости.", false);
+        } catch (Exception e) {
+            setConnectionStatus("Не удалось подключиться по MAC", safeMessage(e), false);
+        }
     }
 
     private void connectToTarget() {
@@ -772,7 +813,13 @@ public class MainActivity extends Activity {
             for (int result : grantResults) {
                 if (result != PackageManager.PERMISSION_GRANTED) granted = false;
             }
-            if (connectAfterPermission) {
+            if (connectKnownMacAfterPermission) {
+                connectKnownMacAfterPermission = false;
+                if (granted) connectKnownMacNow();
+                else setConnectionStatus("Нет разрешения",
+                        "Разреши доступ к устройствам поблизости для подключения.", false);
+                updateDeviceButton();
+            } else if (connectAfterPermission) {
                 connectAfterPermission = false;
                 if (granted) connectToTarget();
                 else setConnectionStatus("Нет разрешения",
