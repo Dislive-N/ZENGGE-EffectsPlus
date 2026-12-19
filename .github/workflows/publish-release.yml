@@ -1,0 +1,27 @@
+name: Publish APK Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download successful APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 50420331211 --repo "${GITHUB_REPOSITORY}" --name "ZENGGE-EffectsPlus-debug-apk" --dir ./artifact
+          APK="$(find ./artifact -name '*.apk' -type f | head -n 1)"
+          test -n "$APK"
+          mkdir -p ./release
+          cp "$APK" ./release/ZENGGE-EffectsPlus-v0.1.1.apk
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.1 ./release/ZENGGE-EffectsPlus-v0.1.1.apk --repo "${GITHUB_REPOSITORY}" --title "ZENGGE Effects+ v0.1.1" --notes "Debug APK build. BLE scanning and effect preview are available; LED command transmission is not implemented yet."
