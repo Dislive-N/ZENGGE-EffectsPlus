@@ -362,7 +362,6 @@ public class MainActivity extends Activity {
     }
 
     private void showColorPage() {
-        selectedEffectId = 101;
         addSection("Цвет ленты");
         LinearLayout panel = card();
         panel.addView(text("Предпросмотр цвета", 15, TEXT, true));
@@ -383,7 +382,7 @@ public class MainActivity extends Activity {
         Button apply = primaryButton("Применить цвет к ленте");
         apply.setOnClickListener(v -> {
             selectedEffectId = 101;
-            applySelectedEffectWithPalette(new int[]{customPalette[0]});
+            applySelectedEffectWithPalette(101, new int[]{customPalette[0]});
         });
         panel.addView(apply, fullWidthParams(dp(48)));
         content.addView(panel);
@@ -867,7 +866,7 @@ public class MainActivity extends Activity {
             addParameterSlider(effectSettingsCard, "Скорость", effectSpeed,
                     value -> effectSpeed = value, true);
             addParameterSlider(effectSettingsCard, "Плотность сегментов", effectDensity,
-                    value -> effectDensity = value, true);
+                    value -> effectDensity = value, true, 0);
         }
 
         if (spec.showBackground) {
@@ -933,6 +932,12 @@ public class MainActivity extends Activity {
 
     private void addParameterSlider(LinearLayout parent, String labelText, int initial,
                                     IntValueCallback callback, boolean sendOnRelease) {
+        addParameterSlider(parent, labelText, initial, callback, sendOnRelease, 1);
+    }
+
+    private void addParameterSlider(LinearLayout parent, String labelText, int initial,
+                                    IntValueCallback callback, boolean sendOnRelease, int minimum) {
+        int minValue = Math.max(0, Math.min(100, minimum));
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = text(labelText, 14, TEXT, false);
@@ -943,11 +948,11 @@ public class MainActivity extends Activity {
         parent.addView(row);
 
         SeekBar seek = new SeekBar(this);
-        seek.setMax(100);
-        seek.setProgress(Math.max(1, Math.min(100, initial)));
+        seek.setMax(100 - minValue);
+        seek.setProgress(Math.max(minValue, Math.min(100, initial)) - minValue);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                int safe = Math.max(1, progress);
+                int safe = Math.max(minValue, Math.min(100, progress + minValue));
                 value.setText(safe + "%");
                 if (callback != null) callback.onValue(safe);
                 if (selectedTab == 1 && usesClassicModeLibrary()) updateClassicPreview();
@@ -1099,8 +1104,9 @@ public class MainActivity extends Activity {
         int safeDensity = model == 101 ? 100 : Math.max(0, Math.min(100, density));
         int protocolDirection = spec.showDirection ? Math.max(1, Math.min(6, direction)) : 1;
         int otherMode = spec.modelExpand;
-        int count = Math.max(1, Math.min(MAX_EFFECT_COLORS,
-                colors == null ? 0 : colors.length));
+        int[] safeColors = colors == null || colors.length == 0
+                ? new int[]{Color.WHITE} : colors;
+        int count = Math.min(MAX_EFFECT_COLORS, safeColors.length);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(0xE1);
@@ -1117,7 +1123,7 @@ public class MainActivity extends Activity {
                 spec.showBackground ? backgroundPercent : 100);
         out.write(count);
         for (int i = 0; i < count; i++) {
-            writeSymphonyRgbRecord(out, colors[i], spec.showForeground ? foregroundPercent : 100);
+            writeSymphonyRgbRecord(out, safeColors[i], spec.showForeground ? foregroundPercent : 100);
         }
         return out.toByteArray();
     }
@@ -1200,16 +1206,16 @@ public class MainActivity extends Activity {
         return packet;
     }
 
-    private void updateControllerIdentityFromState(String payloadHex) {
-        if (payloadHex == null) return;
+    private String updateControllerIdentityFromState(String payloadHex) {
+        if (payloadHex == null) return "";
         String cleaned = payloadHex.replace(" ", "").trim();
-        if (cleaned.length() < 54 || !cleaned.startsWith("EA81")) return;
+        if (cleaned.length() < 54 || !cleaned.startsWith("EA81")) return "";
         try {
             byte[] data = new byte[cleaned.length() / 2];
             for (int i = 0; i < data.length; i++) {
                 data[i] = (byte) Integer.parseInt(cleaned.substring(i * 2, i * 2 + 2), 16);
             }
-            if (data.length < 10 || (data[0] & 0xFF) != 0xEA || (data[1] & 0xFF) != 0x81) return;
+            if (data.length < 10 || (data[0] & 0xFF) != 0xEA || (data[1] & 0xFF) != 0x81) return "";
             int product = ((data[3] & 0xFF) << 8) | (data[4] & 0xFF);
             if (product != 0) controllerProductId = product;
             ledVersion = data[5] & 0xFF;
@@ -1217,14 +1223,13 @@ public class MainActivity extends Activity {
             int model = data[8] & 0xFF;
             int speed = Math.max(1, Math.min(100, data[9] & 0xFF));
             effectSpeed = speed;
-            String summary = "Модель 0x" + String.format(Locale.ROOT, "%04X", controllerProductId)
+            return "Модель 0x" + String.format(Locale.ROOT, "%04X", controllerProductId)
                     + " · LED v" + ledVersion + " · режим 0x"
                     + String.format(Locale.ROOT, "%02X", mode) + " · эффект " + model
                     + " · скорость " + speed;
-            if (deviceReplyLabel != null) {
-                deviceReplyLabel.setText(lastBleNotification + "\n" + summary);
-            }
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private String extractTransportPayload(byte[] packet) {
@@ -1571,16 +1576,10 @@ public class MainActivity extends Activity {
                 } else if (classicCategory == 1 && classicMode == 2) {
                     float d = Math.abs(i - moving);
                     bulb = d < 1.2f ? foreground : background;
-                } else if (classicCategory == 1) {
-                    // The firmware owns the animation for modes 3–10; display the
-                    // two actual editable colour layers without inventing motion.
-                    bulb = ((i + classicMode) % 4 == 0 || (i + classicMode) % 4 == 1)
-                            ? foreground : background;
                 } else {
-                    // Numbered factory effects are firmware-defined. Show their
-                    // selected colour pair and let the controller render the pattern.
-                    int stride = 2 + (classicMode % 5);
-                    bulb = (i % stride == classicMode % stride) ? foreground : background;
+                    // Factory animations and colour modes 3–10 are rendered by firmware.
+                    // Show only the selected colour layers; do not invent a pattern.
+                    bulb = (i & 1) == 0 ? foreground : background;
                 }
 
                 paint.setColor(withAlpha(bulb, 55));
@@ -1598,9 +1597,16 @@ public class MainActivity extends Activity {
             }
             paint.setTextSize(10f * densityScale);
             paint.setColor(0xFFB4B4BC);
-            String caption = classicCategory == 0
-                    ? "ЗАВОДСКОЙ ЭФФЕКТ " + classicMode
-                    : "ЦВЕТОВОЙ РЕЖИМ " + classicMode;
+            String caption;
+            if (classicCategory == 0) {
+                caption = "ЗАВОДСКОЙ ЭФФЕКТ " + classicMode + " · ЦВЕТА";
+            } else if (classicMode == 1) {
+                caption = "ЦВЕТОВОЙ РЕЖИМ 1 · СТАТИЧНО";
+            } else if (classicMode == 2) {
+                caption = "ЦВЕТОВОЙ РЕЖИМ 2 · БЕГУЩАЯ ТОЧКА";
+            } else {
+                caption = "ЦВЕТОВОЙ РЕЖИМ " + classicMode + " · ЦВЕТА";
+            }
             canvas.drawText(caption, margin, 13f * densityScale, paint);
         }
 
@@ -1835,6 +1841,10 @@ public class MainActivity extends Activity {
     }
 
     private void applySelectedEffectWithPalette(int[] palette) {
+        applySelectedEffectWithPalette(selectedEffectId, palette);
+    }
+
+    private void applySelectedEffectWithPalette(int model, int[] palette) {
         if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
             setEffectStatus("Предпросмотр доступен без подключения. Для отправки подключись к контроллеру.", true);
             return;
@@ -1843,16 +1853,18 @@ public class MainActivity extends Activity {
             setEffectStatus("Не определена BLE-версия. Переподключись к контроллеру через поиск.", true);
             return;
         }
-        if (controllerProductId != 0x00AD || !isSupportedEffect(selectedEffectId)) {
+        if (controllerProductId != 0x00AD || !isSupportedEffect(model)) {
             setEffectStatus("Для этой команды требуется контроллер 0x00AD и режим из оригинального списка 1–22 или 101.", true);
             return;
         }
-        byte[] raw = buildSymphonyCustomModeCommand(selectedEffectId, effectSpeed,
-                effectBrightness, effectDensity, effectDirection, palette,
+        int[] safePalette = palette == null || palette.length == 0
+                ? new int[]{Color.WHITE} : palette;
+        byte[] raw = buildSymphonyCustomModeCommand(model, effectSpeed,
+                effectBrightness, effectDensity, effectDirection, safePalette,
                 effectBackgroundColor);
         pendingBleFrames.add(encodeUpperTransport(raw, 0x0B));
-        setEffectStatus("Отправляю свой эффект · модель " + selectedEffectId
-                + " · " + palette.length + " цветов…", false);
+        setEffectStatus("Отправляю свой эффект · модель " + model
+                + " · " + safePalette.length + " цветов…", false);
         drainBleCommandQueue();
     }
 
@@ -2092,13 +2104,14 @@ public class MainActivity extends Activity {
             if (value != null) {
                 String received = bytesToHex(value);
                 String payload = extractTransportPayload(value);
-                updateControllerIdentityFromState(payload);
                 String shown = "FF02: " + payload + " (пакет " + received + ")";
                 runOnUiThread(() -> {
-                    lastBleNotification = shown;
-                    if (deviceReplyLabel != null && deviceReplyLabel.getParent() != null) deviceReplyLabel.setText(shown);
-                    if (effectStatus != null) setEffectStatus(shown, false);
-                    else setConnectionStatus("Получен ответ контроллера", shown, true);
+                    String identity = updateControllerIdentityFromState(payload);
+                    String display = identity.isEmpty() ? shown : shown + "\n" + identity;
+                    lastBleNotification = display;
+                    if (deviceReplyLabel != null && deviceReplyLabel.getParent() != null) deviceReplyLabel.setText(display);
+                    if (effectStatus != null) setEffectStatus(display, false);
+                    else setConnectionStatus("Получен ответ контроллера", display, true);
                 });
             }
         }
@@ -2108,13 +2121,14 @@ public class MainActivity extends Activity {
             if (gatt != bluetoothGatt || !ZENGGE_READ_UUID.equals(characteristic.getUuid()) || value == null) return;
             String received = bytesToHex(value);
             String payload = extractTransportPayload(value);
-                updateControllerIdentityFromState(payload);
             String shown = "FF02: " + payload + " (пакет " + received + ")";
             runOnUiThread(() -> {
-                lastBleNotification = shown;
-                if (deviceReplyLabel != null && deviceReplyLabel.getParent() != null) deviceReplyLabel.setText(shown);
-                if (effectStatus != null) setEffectStatus(shown, false);
-                else setConnectionStatus("Получен ответ контроллера", shown, true);
+                String identity = updateControllerIdentityFromState(payload);
+                String display = identity.isEmpty() ? shown : shown + "\n" + identity;
+                lastBleNotification = display;
+                if (deviceReplyLabel != null && deviceReplyLabel.getParent() != null) deviceReplyLabel.setText(display);
+                if (effectStatus != null) setEffectStatus(display, false);
+                else setConnectionStatus("Получен ответ контроллера", display, true);
             });
         }
 
