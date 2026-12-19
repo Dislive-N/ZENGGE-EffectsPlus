@@ -3,6 +3,11 @@ package com.dislive.effectsplus;
 import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
@@ -33,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 public class MainActivity extends Activity {
     private static final int BG = 0xFF111116;
@@ -45,11 +51,20 @@ public class MainActivity extends Activity {
     private static final String TARGET_MAC = "0865F0BE3F54";
     private static final String TARGET_NAME = "Контроллер 3F54";
     private static final int REQUEST_BLUETOOTH = 77;
+    // UUIDs verified against the original ZENGGE 1.5.7 BLE code.
+    private static final UUID ZENGGE_SERVICE_UUID = UUID.fromString("0000ffff-0000-1000-8000-00805f9b34fb");
+    private static final UUID ZENGGE_WRITE_UUID = UUID.fromString("0000ff01-0000-1000-8000-00805f9b34fb");
+    private static final UUID ZENGGE_READ_UUID = UUID.fromString("0000ff02-0000-1000-8000-00805f9b34fb");
     private static final long SCAN_DURATION_MS = 25000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<String, String> foundDevices = new LinkedHashMap<>();
     private BluetoothLeScanner scanner;
+    private BluetoothDevice targetDevice;
+    private BluetoothGatt bluetoothGatt;
+    private boolean connecting = false;
+    private boolean gattConnected = false;
+    private boolean connectAfterPermission = false;
     private boolean scanning = false;
     private boolean targetFound = false;
 
