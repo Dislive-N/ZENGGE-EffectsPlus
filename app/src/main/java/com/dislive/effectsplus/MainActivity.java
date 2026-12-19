@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
     private TextView selectedEffectLabel;
     private LinearLayout effectSettingsCard;
     private LinearLayout paletteEditorContainer;
+    private LinearLayout nativePaletteCard;
     private EffectPreviewView effectPreviewView;
     private int classicCategory = 0; // 0 = 100 factory effects, 1 = 10 colour effects.
     private int classicEffectId = 1;
@@ -235,7 +236,8 @@ public class MainActivity extends Activity {
         rebuildTabs();
         content.removeAllViews();
         effectStatus = null; effectIdLabel = null; selectedEffectLabel = null;
-        effectSettingsCard = null; effectPreviewView = null; deviceReplyLabel = null;
+        effectSettingsCard = null; paletteEditorContainer = null; nativePaletteCard = null;
+        effectPreviewView = null; deviceReplyLabel = null;
         dynamicProgramStatus = null; dynamicProgramStopButton = null;
         statusTitle = null; statusSubtitle = null; resultList = null; scanButton = null;
         try {
@@ -446,26 +448,29 @@ public class MainActivity extends Activity {
         addSection("Библиотека эффектов");
         LinearLayout categories = new LinearLayout(this);
         categories.setOrientation(LinearLayout.HORIZONTAL);
-        Button dynamic = primaryButton("Обычные 1–100");
-        Button colored = primaryButton("Цветовые 1–10");
-        dynamic.setTextSize(13); colored.setTextSize(13);
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        left.setMargins(0, 0, dp(5), 0);
-        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        right.setMargins(dp(5), 0, 0, 0);
-        categories.addView(dynamic, left); categories.addView(colored, right);
-        dynamic.setAlpha(classicCategory == 0 ? 1f : 0.55f);
-        colored.setAlpha(classicCategory == 1 ? 1f : 0.55f);
-        dynamic.setOnClickListener(v -> {
-            if (dynamicProgramRunning) stopDynamicProgram(false);
-            classicCategory = 0; dynamic.setAlpha(1f); colored.setAlpha(0.55f);
-            refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview();
-        });
-        colored.setOnClickListener(v -> {
-            if (dynamicProgramRunning) stopDynamicProgram(false);
-            classicCategory = 1; colored.setAlpha(1f); dynamic.setAlpha(0.55f);
-            refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview();
-        });
+        Button dynamic = primaryButton("Обычные");
+        Button colored = primaryButton("Цветовые");
+        Button nativeModes = primaryButton("Встроенные");
+        Button[] categoryButtons = {dynamic, colored, nativeModes};
+        for (int i = 0; i < categoryButtons.length; i++) {
+            final int category = i;
+            Button categoryButton = categoryButtons[i];
+            categoryButton.setTextSize(11);
+            categoryButton.setAlpha(classicCategory == category ? 1f : 0.55f);
+            LinearLayout.LayoutParams categoryParams =
+                    new LinearLayout.LayoutParams(0, dp(46), 1f);
+            categoryParams.setMargins(dp(2), 0, dp(2), 0);
+            categories.addView(categoryButton, categoryParams);
+            categoryButton.setOnClickListener(v -> {
+                if (dynamicProgramRunning) stopDynamicProgram(false);
+                classicCategory = category;
+                for (int j = 0; j < categoryButtons.length; j++) {
+                    categoryButtons[j].setAlpha(j == category ? 1f : 0.55f);
+                }
+                refreshClassicCarousel();
+                refreshClassicControls();
+            });
+        }
         content.addView(categories);
 
         LinearLayout selector = new LinearLayout(this);
@@ -492,6 +497,21 @@ public class MainActivity extends Activity {
         addSection("Редактор эффекта");
         effectSettingsCard = card();
         content.addView(effectSettingsCard);
+
+        nativePaletteCard = card();
+        nativePaletteCard.addView(text("Цвета встроенного эффекта", 14, TEXT, true));
+        paletteEditorContainer = new LinearLayout(this);
+        paletteEditorContainer.setOrientation(LinearLayout.VERTICAL);
+        nativePaletteCard.addView(paletteEditorContainer);
+        nativePaletteCard.addView(text(
+                "Эффекты E1 01 отправляются контроллеру одной командой. Продолжение работы после закрытия приложения зависит от поддержки этой команды прошивкой.",
+                11, MUTED, false));
+        Button nativeApply = primaryButton("Применить встроенный эффект");
+        nativeApply.setOnClickListener(v -> applySelectedEffect());
+        nativePaletteCard.addView(nativeApply, fullWidthParams(dp(46)));
+        nativePaletteCard.setVisibility(View.GONE);
+        content.addView(nativePaletteCard);
+
         refreshClassicControls();
 
         addSection("Мои эффекты");
@@ -524,7 +544,6 @@ public class MainActivity extends Activity {
             showTab(1);
         });
         content.addView(save, fullWidthParams(dp(46)));
-        addDynamicProgramControls();
 
         Button query = primaryButton("Прочитать состояние контроллера");
         query.setOnClickListener(v -> sendStateQuery());
@@ -698,48 +717,77 @@ public class MainActivity extends Activity {
     }
 
     private int currentClassicId() {
-        return classicCategory == 0 ? classicEffectId : classicSettledId;
+        if (classicCategory == 0) return classicEffectId;
+        if (classicCategory == 1) return classicSettledId;
+        return selectedEffectId;
     }
 
     private String classicEffectName() {
         if (classicCategory == 0) return "Эффект " + classicEffectId;
-        if (classicSettledId == 1) return "Постоянный цвет";
-        if (classicSettledId == 2) return "Бегущая точка";
-        return "Статический эффект " + classicSettledId;
+        if (classicCategory == 1) {
+            if (classicSettledId == 1) return "Постоянный цвет";
+            if (classicSettledId == 2) return "Бегущая точка";
+            return "Статический эффект " + classicSettledId;
+        }
+        return effectSpec(selectedEffectId).name;
     }
 
     private void changeClassicSelection(int delta) {
         if (dynamicProgramRunning) stopDynamicProgram(false);
-        if (classicCategory == 0) classicEffectId = ((classicEffectId - 1 + delta + 100) % 100) + 1;
-        else classicSettledId = ((classicSettledId - 1 + delta + 10) % 10) + 1;
-        refreshClassicCarousel(); updateClassicPreview(); applyClassicEffect();
+        if (classicCategory == 0) {
+            classicEffectId = ((classicEffectId - 1 + delta + 100) % 100) + 1;
+        } else if (classicCategory == 1) {
+            classicSettledId = ((classicSettledId - 1 + delta + 10) % 10) + 1;
+        } else {
+            selectedEffectId = ((selectedEffectId - 1 + delta + 22) % 22) + 1;
+        }
+        refreshClassicCarousel();
+        refreshClassicControls();
+        if (classicCategory == 2) applySelectedEffect(); else applyClassicEffect();
     }
 
     private void refreshClassicCarousel() {
         if (classicCarouselRow == null) return;
         classicCarouselRow.removeAllViews();
         int selected = currentClassicId();
-        int count = classicCategory == 0 ? 100 : 10;
+        int count = classicCategory == 0 ? 100 : (classicCategory == 1 ? 10 : 22);
         for (int i = 1; i <= count; i++) {
             final int itemId = i;
             boolean active = i == selected;
-            String label = classicCategory == 0 ? String.format(Locale.ROOT, "%02d", i)
-                    : (i == 1 ? "Цвет" : (i == 2 ? "Точка" : String.valueOf(i)));
-            TextView item = text(label, 14, active ? TEXT : MUTED, active);
-            item.setGravity(Gravity.CENTER); item.setPadding(dp(7), dp(8), dp(7), dp(8));
+            String label;
+            if (classicCategory == 0) {
+                label = String.format(Locale.ROOT, "%02d", i);
+            } else if (classicCategory == 1) {
+                label = i == 1 ? "Цвет" : (i == 2 ? "Точка" : String.valueOf(i));
+            } else {
+                label = effectSpec(i).name;
+            }
+            TextView item = text(label, classicCategory == 2 ? 11 : 14,
+                    active ? TEXT : MUTED, active);
+            item.setGravity(Gravity.CENTER);
+            item.setMaxLines(2);
+            item.setPadding(dp(6), dp(6), dp(6), dp(6));
             item.setBackground(rounded(active ? 0x442196F3 : ROW, 10, active ? BLUE : DIVIDER));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(66), dp(48));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    dp(classicCategory == 2 ? 126 : 66), dp(50));
             lp.setMargins(dp(3), dp(7), dp(3), dp(7));
             classicCarouselRow.addView(item, lp);
             item.setOnClickListener(v -> {
                 if (dynamicProgramRunning) stopDynamicProgram(false);
-                if (classicCategory == 0) classicEffectId = itemId; else classicSettledId = itemId;
-                refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview(); applyClassicEffect();
+                if (classicCategory == 0) classicEffectId = itemId;
+                else if (classicCategory == 1) classicSettledId = itemId;
+                else selectedEffectId = itemId;
+                refreshClassicCarousel();
+                refreshClassicControls();
+                if (classicCategory == 2) applySelectedEffect(); else applyClassicEffect();
             });
         }
         if (selectedEffectLabel != null) selectedEffectLabel.setText(classicEffectName());
-        if (classicSelectionLabel != null) classicSelectionLabel.setText(
-                (classicCategory == 0 ? "Обычный заводской режим · " : "Режим с цветами · ") + classicEffectName());
+        if (classicSelectionLabel != null) {
+            String categoryName = classicCategory == 0 ? "Заводской режим · "
+                    : (classicCategory == 1 ? "Цветовой режим · " : "Встроенный эффект E1 01 · ");
+            classicSelectionLabel.setText(categoryName + classicEffectName());
+        }
         if (classicCarouselScroll != null) classicCarouselScroll.post(() -> {
             if (classicCarouselRow != null && selected - 1 < classicCarouselRow.getChildCount()) {
                 View child = classicCarouselRow.getChildAt(selected - 1);
@@ -751,6 +799,13 @@ public class MainActivity extends Activity {
 
     private void refreshClassicControls() {
         if (effectSettingsCard == null) return;
+        if (classicCategory == 2) {
+            if (nativePaletteCard != null) nativePaletteCard.setVisibility(View.VISIBLE);
+            refreshEffectControls();
+            refreshPaletteEditor();
+            return;
+        }
+        if (nativePaletteCard != null) nativePaletteCard.setVisibility(View.GONE);
         effectSettingsCard.removeAllViews();
         effectSettingsCard.addView(text(classicEffectName(), 16, TEXT, true));
         addParameterSlider(effectSettingsCard, "Скорость", effectSpeed, value -> effectSpeed = value, true);
@@ -814,12 +869,20 @@ public class MainActivity extends Activity {
     }
 
     private void updateClassicPreview() {
+        if (classicCategory == 2) {
+            updateEffectPreview();
+            return;
+        }
         if (effectPreviewView != null) effectPreviewView.setClassicScene(classicCategory,
                 currentClassicId(), new int[]{customPalette[0]}, effectBackgroundColor,
                 effectSpeed, effectDirection, effectBrightness, foregroundPercent, backgroundPercent);
     }
 
     private void applyClassicEffect() {
+        if (classicCategory == 2) {
+            applySelectedEffect();
+            return;
+        }
         if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
             setEffectStatus("Подключись к контроллеру для отправки эффекта.", true); return;
         }
@@ -1149,13 +1212,13 @@ public class MainActivity extends Activity {
                 int safe = Math.max(minValue, Math.min(100, progress + minValue));
                 value.setText(safe + "%");
                 if (callback != null) callback.onValue(safe);
-                if (selectedTab == 1 && usesClassicModeLibrary()) updateClassicPreview();
+                if (selectedTab == 1 && usesClassicModeLibrary() && classicCategory != 2) updateClassicPreview();
                 else updateEffectPreview();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 if (sendOnRelease && selectedTab == 1 && gattConnected) {
-                    if (usesClassicModeLibrary()) applyClassicEffect();
+                    if (usesClassicModeLibrary() && classicCategory != 2) applyClassicEffect();
                     else applySelectedEffect();
                 }
             }
