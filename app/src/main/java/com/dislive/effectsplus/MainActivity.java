@@ -299,6 +299,179 @@ public class MainActivity extends Activity {
         content.addView(list);
     }
 
+
+    private String deviceActionText() {
+        if (scanning) return "Остановить поиск";
+        if (connecting) return "Отменить подключение";
+        if (gattConnected) return "Отключиться";
+        if (targetFound && targetDevice != null) return "Подключиться";
+        return "Найти контроллер";
+    }
+
+    private void updateDeviceButton() {
+        if (scanButton != null) scanButton.setText(deviceActionText());
+    }
+
+    private void connectToTarget() {
+        if (targetDevice == null) {
+            setConnectionStatus("Контроллер не выбран", "Сначала найди устройство 3F54.", false);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            connectAfterPermission = true;
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQUEST_BLUETOOTH);
+            return;
+        }
+
+        stopBleScan();
+        closeGattQuietly();
+        connecting = true;
+        gattConnected = false;
+        setConnectionStatus("Подключаемся к 3F54…",
+                "Открываю BLE-соединение с " + targetDevice.getAddress(), false);
+        updateDeviceButton();
+
+        try {
+            bluetoothGatt = targetDevice.connectGatt(
+                    this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+            if (bluetoothGatt == null) {
+                connecting = false;
+                setConnectionStatus("Не удалось начать подключение",
+                        "Android не создал BLE GATT-соединение. Повтори попытку.", false);
+                updateDeviceButton();
+            }
+        } catch (SecurityException e) {
+            connecting = false;
+            setConnectionStatus("Нет разрешения Bluetooth",
+                    "Разреши приложению доступ к устройствам поблизости.", false);
+            updateDeviceButton();
+        } catch (Exception e) {
+            connecting = false;
+            setConnectionStatus("Ошибка подключения", safeMessage(e), false);
+            updateDeviceButton();
+        }
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @Override
+        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            if (gatt != bluetoothGatt) {
+                try { gatt.close(); } catch (Exception ignored) { }
+                return;
+            }
+
+            runOnUiThread(() -> {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    connecting = false;
+                    gattConnected = false;
+                    bluetoothGatt = null;
+                    try { gatt.close(); } catch (Exception ignored) { }
+                    setConnectionStatus("Ошибка BLE-подключения",
+                            "Код GATT: " + status + ". Закрой оригинальное приложение ZENGGE и повтори.", false);
+                    updateDeviceButton();
+                    return;
+                }
+
+                if (newState == BluetoothGatt.STATE_CONNECTED) {
+                    connecting = false;
+                    gattConnected = true;
+                    setConnectionStatus("Соединение установлено",
+                            "Проверяю BLE-службы контроллера 3F54…", true);
+                    updateDeviceButton();
+                    boolean started;
+                    try {
+                        started = gatt.discoverServices();
+                    } catch (SecurityException e) {
+                        started = false;
+                    }
+                    if (!started) {
+                        setConnectionStatus("Не удалось запросить службы",
+                                "Соединение есть, но Android не запустил обнаружение GATT-служб.", false);
+                    }
+                } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
+                    connecting = false;
+                    gattConnected = false;
+                    bluetoothGatt = null;
+                    try { gatt.close(); } catch (Exception ignored) { }
+                    setConnectionStatus("Соединение разорвано",
+                            "Контроллер отключился. Нажми «Найти контроллер» и подключись снова.", false);
+                    updateDeviceButton();
+                }
+            });
+        }
+
+        @Override
+        public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+            if (gatt != bluetoothGatt) return;
+            runOnUiThread(() -> {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    setConnectionStatus("Ошибка чтения BLE-служб",
+                            "Код GATT: " + status + ". Соединение есть, но профиль не прочитан.", false);
+                    return;
+                }
+
+                BluetoothGattService service = gatt.getService(ZENGGE_SERVICE_UUID);
+                if (service == null) {
+                    setConnectionStatus("Устройство подключено, служба не найдена",
+                            "Связь BLE есть, но служба FFFF отсутствует. Проверь профиль контроллера.", false);
+                    return;
+                }
+
+                BluetoothGattCharacteristic writeChar = service.getCharacteristic(ZENGGE_WRITE_UUID);
+                BluetoothGattCharacteristic readChar = service.getCharacteristic(ZENGGE_READ_UUID);
+                String writeInfo = writeChar == null
+                        ? "FF01 не найдена"
+                        : "FF01: " + characteristicProperties(writeChar.getProperties());
+                String readInfo = readChar == null
+                        ? "FF02 не найдена"
+                        : "FF02: " + characteristicProperties(readChar.getProperties());
+
+                if (writeChar != null) {
+                    setConnectionStatus("Контроллер 3F54 подключён",
+                            "Служба FFFF обнаружена. " + writeInfo + "; " + readInfo, true);
+                } else {
+                    setConnectionStatus("Контроллер подключён, профиль неполный",
+                            "Служба FFFF найдена, но FF01 отсутствует. " + writeInfo + "; " + readInfo, false);
+                }
+            });
+        }
+    };
+
+    private String characteristicProperties(int properties) {
+        List<String> names = new ArrayList<>();
+        if ((properties & BluetoothGattCharacteristic.PROPERTY_READ) != 0) names.add("чтение");
+        if ((properties & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0) names.add("запись");
+        if ((properties & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0) names.add("запись без ответа");
+        if ((properties & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) names.add("уведомления");
+        if ((properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) names.add("индикация");
+        return names.isEmpty() ? "без известных свойств" : names.toString();
+    }
+
+    private void disconnectGatt() {
+        connecting = false;
+        gattConnected = false;
+        BluetoothGatt oldGatt = bluetoothGatt;
+        bluetoothGatt = null;
+        if (oldGatt != null) {
+            try { oldGatt.disconnect(); } catch (Exception ignored) { }
+            try { oldGatt.close(); } catch (Exception ignored) { }
+        }
+        setConnectionStatus("Отключено",
+                "BLE-соединение закрыто. Контроллер можно подключить повторно.", false);
+        updateDeviceButton();
+    }
+
+    private void closeGattQuietly() {
+        BluetoothGatt oldGatt = bluetoothGatt;
+        bluetoothGatt = null;
+        if (oldGatt != null) {
+            try { oldGatt.disconnect(); } catch (Exception ignored) { }
+            try { oldGatt.close(); } catch (Exception ignored) { }
+        }
+    }
+
     private void beginBleScan() {
         BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
