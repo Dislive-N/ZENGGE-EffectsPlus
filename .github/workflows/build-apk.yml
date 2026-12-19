@@ -38,19 +38,19 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.17.apk
+          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.18.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZENGGE-EffectsPlus-v0.2.17
-          path: ZENGGE-EffectsPlus-v0.2.17.apk
+          name: ZENGGE-EffectsPlus-v0.2.18
+          path: ZENGGE-EffectsPlus-v0.2.18.apk
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.17
-          name: ZENGGE Effects+ v0.2.17
+          tag_name: v0.2.18
+          name: ZENGGE Effects+ v0.2.18
           body: |
             Для стандартного профиля контроллера 0x00AD добавлена библиотека обычных заводских эффектов 1–100 через команду Symphony 0x42.
             Добавлены 10 цветовых режимов Settled Mode через команду 0x41 с настраиваемыми передним и фоновым цветами, скоростью, интенсивностью и направлением.
@@ -62,11 +62,12 @@ jobs:
             Сохранены BLE-подключение, имя APK, иконка и постоянная подпись.
             Исправлены обновление состояния BLE в UI-потоке, сброс выбора при переходе во вкладку цвета и ползунок плотности с нулевым значением.
             Предпросмотр заводских анимаций больше не подменяет реальные рисунки прошивки искусственной анимацией.
-            Добавлены пять новых программных LED-эффектов: дыхание, радужное свечение, цветной бегунок, маятник и маяк.
-            Программы используют поддерживаемые цветовые команды контроллера 0x00AD, отправляют кадры через BLE и останавливаются при отключении или выходе из редактора.
-            Имя файла: ZENGGE-EffectsPlus-v0.2.17.apk
+            Для стандартного профиля 0x00AD добавлена третья категория «Встроенные» с 22 режимами E1 01: волна, метеор, стример, строительные блоки, проточная вода, погоня, скачки, цикл, дыхание, прыжок, строб, мерцающие/подмигивающие звёзды, предупреждение, столкновение, фейерверк, комета, градиентный метеор, вулкан, сверхсветовая, радужный мост и градиент наложения.
+            Выбор встроенного режима отправляет контроллеру один пакет E1 01 с параметрами, цветами, скоростью, плотностью и направлением; повторяющийся цикл BLE-кадров из приложения убран.
+            Поддержка E1 01 именно прошивкой 80.00AD.1F.0D,V10 требует проверки на физическом контроллере; CI подтверждает только сборку APK, не работу режима на ленте.
+            Имя файла: ZENGGE-EffectsPlus-v0.2.18.apk
           draft: false
           prerelease: false
-          files: ZENGGE-EffectsPlus-v0.2.17.apk
+          files: ZENGGE-EffectsPlus-v0.2.18.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
