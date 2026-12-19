@@ -37,6 +37,7 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -90,7 +91,7 @@ public class MainActivity extends Activity {
     private byte[] activeWriteFrame;
     private int transportSequence = 1;
     private int selectedEffectId = 1;
-    private int effectSpeed = 50;
+    private int effectSpeed = 80;
     private int effectBrightness = 100;
     private TextView effectStatus;
     private TextView effectIdLabel;
@@ -317,54 +318,71 @@ public class MainActivity extends Activity {
     }
 
     private void showDiyPage() {
-        addSection("Встроенные эффекты Symphony");
+        addSection("Анимации Symphony · контроллер 3F54");
         TextView intro = text(
-                "Для модели 0x00AD используется встроенная команда 0x42. Выбери номер эффекта 1–100, " +
-                "скорость и яркость, затем нажми «Применить».",
+                "Для твоей модели 0x00AD используется команда E1 01 с типом анимации, настройками и палитрой цветов. Выбери один из режимов.",
                 12, MUTED, false);
         intro.setPadding(dp(2), 0, dp(2), dp(12));
         content.addView(intro);
 
         LinearLayout settings = card();
-        settings.addView(text("Номер эффекта", 15, TEXT, true));
-        effectIdLabel = text("Эффект " + selectedEffectId + " из 100", 14, MUTED, false);
-        effectIdLabel.setPadding(0, dp(6), 0, dp(4));
-        settings.addView(effectIdLabel);
-        SeekBar effectPicker = new SeekBar(this);
-        effectPicker.setMax(99);
-        effectPicker.setProgress(Math.max(0, Math.min(99, selectedEffectId - 1)));
-        effectPicker.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                selectedEffectId = progress + 1;
-                effectIdLabel.setText("Эффект " + selectedEffectId + " из 100");
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) { }
-            @Override public void onStopTrackingTouch(SeekBar bar) { }
-        });
-        settings.addView(effectPicker);
-        addEffectSlider(settings, "Скорость", 50, true);
-        addEffectSlider(settings, "Яркость", 100, false);
-
+        settings.addView(text("Параметры анимации", 15, TEXT, true));
+        addEffectSlider(settings, "Скорость", 80, true);
+        addEffectSlider(settings, "Яркость", 80, false);
         effectStatus = text(
                 gattConnected && writeCharacteristic != null
-                        ? "BLE-соединение есть. Можно отправить эффект."
+                        ? "Контроллер подключён. Команды E1 01 готовы."
                         : "Сначала подключись к контроллеру во вкладке «Устройство».",
                 12, gattConnected && writeCharacteristic != null ? 0xFF35C77A : 0xFFFFC078, false);
         effectStatus.setPadding(0, dp(8), 0, dp(2));
         settings.addView(effectStatus);
         content.addView(settings);
 
-        Button send = primaryButton("Применить эффект " + selectedEffectId);
-        send.setOnClickListener(v -> applySelectedEffect());
-        content.addView(send, fullWidthParams(dp(52)));
+        String[] names = {
+                "Волна", "Метеор", "Стример", "Строительные блоки",
+                "Проточная вода", "Гнаться", "Скачки", "Цикл",
+                "Дышать", "Прыжок", "Строб", "Звёзды мерцают",
+                "Звёзды подмигивают", "Предупреждение", "Столкновение",
+                "Фейерверк", "Комета", "Градиентный метеор", "Вулкан",
+                "Сверхсветовая", "Радужный мост", "Градиент наложения",
+                "Статический градиент"
+        };
+        int[] models = {
+                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+                13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 101
+        };
 
-        Button query = primaryButton("Проверить ответ контроллера");
+        addSection("Выбери режим");
+        LinearLayout list = card();
+        for (int i = 0; i < names.length; i++) {
+            final int model = models[i];
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(8), dp(11), dp(8), dp(11));
+            item.addView(text(names[i], 15, TEXT, true));
+            item.addView(text("Symphony model " + model, 11, MUTED, false));
+            item.setOnClickListener(v -> {
+                selectedEffectId = model;
+                for (int j = 0; j < list.getChildCount(); j++) {
+                    View child = list.getChildAt(j);
+                    if (child instanceof LinearLayout) {
+                        child.setBackgroundColor(child == item ? 0x332196F3 : Color.TRANSPARENT);
+                    }
+                }
+                applySelectedEffect();
+            });
+            list.addView(item);
+            if (i < names.length - 1) addDivider(list);
+        }
+        content.addView(list);
+
+        Button query = primaryButton("Прочитать состояние контроллера");
         query.setOnClickListener(v -> sendStateQuery());
         content.addView(query, fullWidthParams(dp(48)));
 
         TextView note = text(
-                "Команды эффектов используют модель и BLE-версию, считанные при обычном поиске. Для ручного подключения по MAC сначала выполни поиск, чтобы получить версию транспорта. Именованные DIY-шаблоны «Волна», «Метеор» и другие пока не добавлены.",
-                12, 0xFFFFC078, false);
+                "Для этой модели отправляется E1 01, а не 0x42. Команда содержит палитру из шести цветов, направление вправо и стандартную плотность анимации.",
+                12, MUTED, false);
         note.setPadding(dp(2), dp(12), dp(2), dp(4));
         content.addView(note);
     }
@@ -378,14 +396,15 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(value);
         parent.addView(header);
+
         SeekBar seek = new SeekBar(this);
         seek.setMax(100);
         seek.setProgress(initial);
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 value.setText(progress + "%");
-                if (speed) effectSpeed = progress;
-                else effectBrightness = progress;
+                if (speed) effectSpeed = Math.max(1, progress);
+                else effectBrightness = Math.max(1, progress);
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
@@ -398,27 +417,81 @@ public class MainActivity extends Activity {
     }
 
     private void applySelectedEffect() {
-        if (selectedEffectId < 1 || selectedEffectId > 100) {
-            setEffectStatus("Номер эффекта должен быть от 1 до 100.", true);
-            return;
-        }
         if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
             setEffectStatus("Нет готового BLE-подключения. Открой вкладку «Устройство» и подключись.", true);
             return;
         }
         if (bleVersion < 0) {
-            setEffectStatus("Не удалось определить BLE-версию контроллера. Вернись во вкладку «Устройство», запусти обычный поиск и подключись к найденному устройству, а не по MAC.", true);
+            setEffectStatus("Не определена BLE-версия. Выполни обычный поиск контроллера, затем подключись к нему.", true);
             return;
         }
-        if (controllerProductId < 0xA2 || controllerProductId > 0xAD) {
-            setEffectStatus("Команда 0x42 предназначена для Symphony 0xA2–0xAD. Обнаружен 0x"
-                    + String.format(Locale.ROOT, "%04X", controllerProductId) + ".", true);
+
+        final byte[] rawCommand;
+        final String protocolLabel;
+        if (controllerProductId == 0x00AD) {
+            rawCommand = buildSymphonyCustomModeCommand(
+                    selectedEffectId, effectSpeed, effectBrightness);
+            protocolLabel = "E1 01";
+        } else if (controllerProductId >= 0xA2 && controllerProductId <= 0xAC
+                && selectedEffectId >= 1 && selectedEffectId <= 100) {
+            rawCommand = buildSymphonyEffectCommand(
+                    selectedEffectId, effectSpeed, effectBrightness);
+            protocolLabel = "0x42";
+        } else {
+            setEffectStatus("Для модели 0x" + String.format(Locale.ROOT, "%04X", controllerProductId)
+                    + " формат эффектов пока не определён.", true);
             return;
         }
-        byte[] rawCommand = buildSymphonyEffectCommand(selectedEffectId, effectSpeed, effectBrightness);
+
         pendingBleFrames.add(encodeUpperTransport(rawCommand, 0x0B));
-        setEffectStatus("Подготовлена команда: " + bytesToHex(rawCommand) + ". Отправляю…", true);
+        setEffectStatus("Отправляю " + protocolLabel + " · модель " + selectedEffectId
+                + " · скорость " + effectSpeed + "% · яркость " + effectBrightness + "%…", true);
         drainBleCommandQueue();
+    }
+
+    private byte[] buildSymphonyCustomModeCommand(int model, int speed, int brightness) {
+        int safeSpeed = Math.max(1, Math.min(100, speed));
+        int safeBrightness = Math.max(1, Math.min(100, brightness));
+
+        // Original ZENGGE E1 01 custom mode:
+        // E1 01 00 brightness model modelExpand direction density speed rotate
+        // A1 00 00 00 paletteCount [A1 hueHi hueLo value] * paletteCount
+        int modelExpand = (model >= 11 && model <= 13) ? 1 : 0;
+        int direction = 1; // right
+        int density = 100; // value used by captured E1 01 segment presets
+
+        int[][] palette = {
+                {0x00, 0x64}, // red
+                {0x1E, 0x64}, // yellow
+                {0x3C, 0x64}, // green
+                {0x5A, 0x64}, // cyan
+                {0x78, 0x64}, // blue
+                {0x96, 0x64}  // magenta
+        };
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0xE1);
+        out.write(0x01);
+        out.write(0x00);                    // preset, not preview
+        out.write(safeBrightness);
+        out.write(model & 0xFF);
+        out.write(modelExpand);
+        out.write(direction);
+        out.write(density);
+        out.write(safeSpeed);
+        out.write(0x00);                    // rotate
+        out.write(0xA1);                    // background colour record
+        out.write(0x00);
+        out.write(0x00);
+        out.write(0x00);
+        out.write(palette.length);
+        for (int[] colour : palette) {
+            out.write(0xA1);
+            out.write(colour[0]);
+            out.write(colour[1]);
+            out.write(0x64);                // value 100%
+        }
+        return out.toByteArray();           // E1 commands have no checksum
     }
 
     private byte[] buildSymphonyEffectCommand(int effectId, int speed, int brightness) {
@@ -480,6 +553,33 @@ public class MainActivity extends Activity {
         }
         System.arraycopy(payload, 0, packet, headerLength, payload.length);
         return packet;
+    }
+
+    private void updateControllerIdentityFromState(String payloadHex) {
+        if (payloadHex == null) return;
+        String cleaned = payloadHex.replace(" ", "").trim();
+        if (cleaned.length() < 54 || !cleaned.startsWith("EA81")) return;
+        try {
+            byte[] data = new byte[cleaned.length() / 2];
+            for (int i = 0; i < data.length; i++) {
+                data[i] = (byte) Integer.parseInt(cleaned.substring(i * 2, i * 2 + 2), 16);
+            }
+            if (data.length < 10 || (data[0] & 0xFF) != 0xEA || (data[1] & 0xFF) != 0x81) return;
+            int product = ((data[3] & 0xFF) << 8) | (data[4] & 0xFF);
+            if (product != 0) controllerProductId = product;
+            ledVersion = data[5] & 0xFF;
+            int mode = data[7] & 0xFF;
+            int model = data[8] & 0xFF;
+            int speed = Math.max(1, Math.min(100, data[9] & 0xFF));
+            effectSpeed = speed;
+            String summary = "Модель 0x" + String.format(Locale.ROOT, "%04X", controllerProductId)
+                    + " · LED v" + ledVersion + " · режим 0x"
+                    + String.format(Locale.ROOT, "%02X", mode) + " · эффект " + model
+                    + " · скорость " + speed;
+            if (deviceReplyLabel != null) {
+                deviceReplyLabel.setText(lastBleNotification + "\n" + summary);
+            }
+        } catch (Exception ignored) { }
     }
 
     private String extractTransportPayload(byte[] packet) {
@@ -786,6 +886,7 @@ public class MainActivity extends Activity {
             if (value != null) {
                 String received = bytesToHex(value);
                 String payload = extractTransportPayload(value);
+                updateControllerIdentityFromState(payload);
                 String shown = "FF02: " + payload + " (пакет " + received + ")";
                 runOnUiThread(() -> {
                     lastBleNotification = shown;
@@ -801,6 +902,7 @@ public class MainActivity extends Activity {
             if (gatt != bluetoothGatt || !ZENGGE_READ_UUID.equals(characteristic.getUuid()) || value == null) return;
             String received = bytesToHex(value);
             String payload = extractTransportPayload(value);
+                updateControllerIdentityFromState(payload);
             String shown = "FF02: " + payload + " (пакет " + received + ")";
             runOnUiThread(() -> {
                 lastBleNotification = shown;
