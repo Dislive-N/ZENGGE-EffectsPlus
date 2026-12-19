@@ -84,6 +84,8 @@ public class MainActivity extends Activity {
     private boolean connectKnownMacAfterPermission = false;
     private boolean scanning = false;
     private boolean targetFound = false;
+    // A MAC connection must scan first so BLE/product versions are known before E1 commands.
+    private boolean connectKnownMacAfterScan = false;
     private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     // Firmware string shown by the original app contains 00AD for controller 3F54.
     // Manufacturer/service advertisement data overrides this fallback when scanned.
@@ -105,7 +107,8 @@ public class MainActivity extends Activity {
     private static final int MAX_EFFECT_COLORS = 16;
     private int selectedEffectId = 1;
     private int effectSpeed = 50;
-    private int effectDensity = 25;
+    // E1 01 examples use density 100 as the full-strength default.
+    private int effectDensity = 100;
     private int effectBrightness = 80;
     private int foregroundPercent = 100;
     private int backgroundPercent = 100;
@@ -149,6 +152,13 @@ public class MainActivity extends Activity {
     private final Runnable stopScanTask = new Runnable() {
         @Override public void run() {
             stopBleScan();
+            if (connectKnownMacAfterScan && !targetFound) {
+                connectKnownMacAfterScan = false;
+                setConnectionStatus("BLE-реклама не найдена",
+                        "Подключаюсь по сохранённому MAC. Для новых встроенных эффектов всё равно потребуется определить BLE-версию обычным поиском.", false);
+                connectKnownMacDirect();
+                return;
+            }
             if (targetFound) {
                 setConnectionStatus("Контроллер найден", "MAC совпадает с устройством 3F54", true);
             } else if (foundDevices.isEmpty()) {
@@ -521,7 +531,7 @@ public class MainActivity extends Activity {
         paletteEditorContainer.setOrientation(LinearLayout.VERTICAL);
         nativePaletteCard.addView(paletteEditorContainer);
         nativePaletteCard.addView(text(
-                "Эффекты E1 01 отправляются контроллеру одной командой. Продолжение работы после закрытия приложения зависит от поддержки этой команды прошивкой.",
+                "Эффект E1 01 отправляется одной командой прямо в контроллер. После принятия команды анимацию выполняет прошивка, поэтому приложение можно закрыть. Если прошивка не поддерживает этот режим, лента может не переключиться.",
                 11, MUTED, false));
         Button nativeApply = primaryButton("Применить встроенный эффект");
         nativeApply.setOnClickListener(v -> applySelectedEffect());
@@ -1136,6 +1146,8 @@ public class MainActivity extends Activity {
         if (selectedEffectLabel != null) selectedEffectLabel.setText(spec.name);
 
         effectSettingsCard.addView(text(spec.name, 15, TEXT, true));
+        addParameterSlider(effectSettingsCard, "Яркость эффекта", effectBrightness,
+                value -> effectBrightness = value, true);
         if (spec.model != 101) {
             addParameterSlider(effectSettingsCard, "Скорость", effectSpeed,
                     value -> effectSpeed = value, true);
@@ -2177,6 +2189,19 @@ public class MainActivity extends Activity {
     }
 
     private void connectKnownMacNow() {
+        // Prefer a real advertisement: it carries BLE version and product identity.
+        // Without it, the E1 transport header cannot be selected safely.
+        if (targetFound && targetDevice != null && bleVersion >= 0) {
+            connectToTarget();
+            return;
+        }
+        connectKnownMacAfterScan = true;
+        setConnectionStatus("Определяю параметры контроллера…",
+                "Сначала читаю BLE-рекламу, чтобы правильно выбрать формат команд и включить встроенные эффекты.", false);
+        beginBleScan();
+    }
+
+    private void connectKnownMacDirect() {
         try {
             BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
             BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
@@ -2739,9 +2764,15 @@ public class MainActivity extends Activity {
                 controllerBleName = detectedName == null ? "" : detectedName.trim();
                 targetFound = true;
                 targetDevice = result.getDevice();
+                boolean autoConnect = connectKnownMacAfterScan;
+                connectKnownMacAfterScan = false;
                 stopBleScan();
-                setConnectionStatus("Контроллер найден", "Обнаружен 3F54. Нажми «Подключиться».", true);
+                setConnectionStatus("Контроллер найден",
+                        autoConnect ? "BLE-версия и модель считаны. Подключаюсь…" : "Обнаружен 3F54. Нажми «Подключиться».", true);
                 updateDeviceButton();
+                if (autoConnect) {
+                    connectToTarget();
+                }
                 if (selectedTab == 1) showTab(1);
             } else if (scanning && !targetFound) {
                 setConnectionStatus("Идёт поиск… найдено: " + foundDevices.size(),
