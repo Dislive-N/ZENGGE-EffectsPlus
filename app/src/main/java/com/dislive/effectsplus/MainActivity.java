@@ -680,13 +680,14 @@ public class MainActivity extends Activity {
         dynamicProgramRunning = false;
         if (dynamicProgramTask != null) handler.removeCallbacks(dynamicProgramTask);
         dynamicProgramTask = null;
+        pendingBleFrames.clear();
         dynamicProgramType = -1;
         if (dynamicProgramStopButton != null) {
             dynamicProgramStopButton.setEnabled(false);
             dynamicProgramStopButton.setAlpha(0.45f);
         }
         if (dynamicProgramStatus != null) {
-            dynamicProgramStatus.setText(userInitiated ? "Программа остановлена." : "Программа остановлена.");
+            dynamicProgramStatus.setText("Программа остановлена.");
             dynamicProgramStatus.setTextColor(MUTED);
         }
         if (selectedEffectLabel != null) selectedEffectLabel.setText(classicEffectName());
@@ -2179,6 +2180,7 @@ public class MainActivity extends Activity {
             }
             runOnUiThread(() -> {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
+                    if (dynamicProgramRunning) stopDynamicProgram(false);
                     connecting = false;
                     gattConnected = false;
                     writeCharacteristic = null;
@@ -2206,6 +2208,7 @@ public class MainActivity extends Activity {
                     if (!started) setConnectionStatus("Не удалось запросить службы",
                             "Соединение есть, но Android не запустил обнаружение GATT-служб.", false);
                 } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
+                    if (dynamicProgramRunning) stopDynamicProgram(false);
                     connecting = false;
                     gattConnected = false;
                     writeCharacteristic = null;
