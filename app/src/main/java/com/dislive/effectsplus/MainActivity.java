@@ -125,6 +125,17 @@ public class MainActivity extends Activity {
     private HorizontalScrollView classicCarouselScroll;
     private LinearLayout classicCarouselRow;
     private TextView classicSelectionLabel;
+    private static final int PROGRAM_BREATHING = 0;
+    private static final int PROGRAM_RAINBOW = 1;
+    private static final int PROGRAM_COLOR_RUNNER = 2;
+    private static final int PROGRAM_PENDULUM = 3;
+    private static final int PROGRAM_BEACON = 4;
+    private boolean dynamicProgramRunning = false;
+    private int dynamicProgramType = -1;
+    private int dynamicProgramStep = 0;
+    private Runnable dynamicProgramTask;
+    private TextView dynamicProgramStatus;
+    private Button dynamicProgramStopButton;
 
     private LinearLayout content;
     private LinearLayout tabs;
@@ -218,11 +229,14 @@ public class MainActivity extends Activity {
 
     private void showTab(int index) {
         if (content == null) return;
-        selectedTab = Math.max(0, Math.min(3, index));
+        int nextTab = Math.max(0, Math.min(3, index));
+        if (dynamicProgramRunning && nextTab != 1) stopDynamicProgram(false);
+        selectedTab = nextTab;
         rebuildTabs();
         content.removeAllViews();
         effectStatus = null; effectIdLabel = null; selectedEffectLabel = null;
         effectSettingsCard = null; effectPreviewView = null; deviceReplyLabel = null;
+        dynamicProgramStatus = null; dynamicProgramStopButton = null;
         statusTitle = null; statusSubtitle = null; resultList = null; scanButton = null;
         try {
             if (selectedTab == 0) showColorPage();
@@ -443,10 +457,12 @@ public class MainActivity extends Activity {
         dynamic.setAlpha(classicCategory == 0 ? 1f : 0.55f);
         colored.setAlpha(classicCategory == 1 ? 1f : 0.55f);
         dynamic.setOnClickListener(v -> {
+            if (dynamicProgramRunning) stopDynamicProgram(false);
             classicCategory = 0; dynamic.setAlpha(1f); colored.setAlpha(0.55f);
             refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview();
         });
         colored.setOnClickListener(v -> {
+            if (dynamicProgramRunning) stopDynamicProgram(false);
             classicCategory = 1; colored.setAlpha(1f); dynamic.setAlpha(0.55f);
             refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview();
         });
@@ -508,9 +524,176 @@ public class MainActivity extends Activity {
             showTab(1);
         });
         content.addView(save, fullWidthParams(dp(46)));
+        addDynamicProgramControls();
+
         Button query = primaryButton("Прочитать состояние контроллера");
         query.setOnClickListener(v -> sendStateQuery());
         content.addView(query, fullWidthParams(dp(48)));
+    }
+
+    private void addDynamicProgramControls() {
+        addSection("Новые динамические эффекты");
+        LinearLayout programs = card();
+        dynamicProgramStatus = text("Программа не запущена.", 12, MUTED, false);
+        programs.addView(dynamicProgramStatus);
+        programs.addView(text(
+                "Эти режимы создаются приложением из поддерживаемых команд контроллера. Для работы на ленте оставь приложение открытым и подключённым по Bluetooth.",
+                11, MUTED, false));
+        addProgramButton(programs, "Дыхание", "Плавное изменение яркости", PROGRAM_BREATHING);
+        addProgramButton(programs, "Радужное свечение", "Плавная смена сплошного цвета", PROGRAM_RAINBOW);
+        addProgramButton(programs, "Цветной бегунок", "Бегущая точка меняет цвет", PROGRAM_COLOR_RUNNER);
+        addProgramButton(programs, "Маятник", "Бегущая точка меняет направление", PROGRAM_PENDULUM);
+        addProgramButton(programs, "Маяк", "Чередование бегущей точки и сплошного света", PROGRAM_BEACON);
+        dynamicProgramStopButton = primaryButton("Остановить программу");
+        dynamicProgramStopButton.setEnabled(false);
+        dynamicProgramStopButton.setAlpha(0.45f);
+        dynamicProgramStopButton.setOnClickListener(v -> stopDynamicProgram(true));
+        programs.addView(dynamicProgramStopButton, fullWidthParams(dp(44)));
+        content.addView(programs);
+    }
+
+    private void addProgramButton(LinearLayout parent, String title, String subtitle, int type) {
+        Button button = primaryButton(title + "  ·  " + subtitle);
+        button.setTextSize(13);
+        button.setAllCaps(false);
+        button.setOnClickListener(v -> startDynamicProgram(type));
+        parent.addView(button, fullWidthParams(dp(46)));
+    }
+
+    private void startDynamicProgram(int type) {
+        stopDynamicProgram(false);
+        dynamicProgramType = type;
+        dynamicProgramStep = 0;
+        dynamicProgramRunning = true;
+        classicCategory = 1;
+        refreshClassicCarousel();
+        refreshClassicControls();
+        if (dynamicProgramStopButton != null) {
+            dynamicProgramStopButton.setEnabled(true);
+            dynamicProgramStopButton.setAlpha(1f);
+        }
+        String name = dynamicProgramName(type);
+        if (dynamicProgramStatus != null) {
+            dynamicProgramStatus.setText("Запущено: " + name);
+            dynamicProgramStatus.setTextColor(0xFF35C77A);
+        }
+        selectedEffectLabel.setText(name);
+        if (classicSelectionLabel != null) classicSelectionLabel.setText("Дополнительная программа · " + name);
+        runDynamicProgramStep();
+    }
+
+    private String dynamicProgramName(int type) {
+        switch (type) {
+            case PROGRAM_BREATHING: return "Дыхание";
+            case PROGRAM_RAINBOW: return "Радужное свечение";
+            case PROGRAM_COLOR_RUNNER: return "Цветной бегунок";
+            case PROGRAM_PENDULUM: return "Маятник";
+            case PROGRAM_BEACON: return "Маяк";
+            default: return "Динамический эффект";
+        }
+    }
+
+    private void runDynamicProgramStep() {
+        if (!dynamicProgramRunning) return;
+        int step = dynamicProgramStep++;
+        int mode = 1;
+        int color = customPalette[0];
+        int background = effectBackgroundColor;
+        int direction = effectDirection;
+        int speed = effectSpeed;
+        int brightness = effectBrightness;
+        long delayMs = 1000L;
+
+        switch (dynamicProgramType) {
+            case PROGRAM_BREATHING: {
+                int phase = step % 38;
+                int ramp = phase <= 19 ? phase : 38 - phase;
+                brightness = 10 + ramp * 4;
+                mode = 1;
+                delayMs = 240L;
+                break;
+            }
+            case PROGRAM_RAINBOW: {
+                float[] hsv = new float[]{(step * 12f) % 360f, 1f, 1f};
+                color = Color.HSVToColor(hsv);
+                mode = 1;
+                brightness = effectBrightness;
+                delayMs = 850L;
+                break;
+            }
+            case PROGRAM_COLOR_RUNNER: {
+                float[] hsv = new float[]{(step * 30f) % 360f, 1f, 1f};
+                color = Color.HSVToColor(hsv);
+                mode = 2;
+                speed = Math.max(45, effectSpeed);
+                delayMs = 1400L;
+                break;
+            }
+            case PROGRAM_PENDULUM:
+                mode = 2;
+                direction = (step & 1) == 0 ? 1 : 2;
+                speed = Math.max(45, effectSpeed);
+                delayMs = 2200L;
+                break;
+            case PROGRAM_BEACON:
+                mode = (step & 1) == 0 ? 2 : 1;
+                speed = Math.max(45, effectSpeed);
+                delayMs = 1700L;
+                break;
+            default:
+                stopDynamicProgram(false);
+                return;
+        }
+
+        if (effectPreviewView != null) {
+            effectPreviewView.setClassicScene(1, mode, new int[]{color}, background,
+                    speed, direction, brightness, foregroundPercent, backgroundPercent);
+        }
+        if (selectedEffectLabel != null) selectedEffectLabel.setText(dynamicProgramName(dynamicProgramType));
+        sendDynamicProgramFrame(mode, color, background, speed, direction, brightness);
+        dynamicProgramTask = this::runDynamicProgramStep;
+        handler.postDelayed(dynamicProgramTask, delayMs);
+    }
+
+    private void sendDynamicProgramFrame(int mode, int foregroundColor, int backgroundColor,
+                                         int speed, int direction, int brightness) {
+        if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null || bleVersion < 0
+                || controllerProductId != 0x00AD
+                || controllerBleName.trim().toUpperCase(Locale.ROOT).startsWith("IOTBT")) {
+            if (dynamicProgramStep == 1 && dynamicProgramStatus != null) {
+                dynamicProgramStatus.setText("Предпросмотр работает. Подключи совместимый контроллер, чтобы передавать эффект на ленту.");
+                dynamicProgramStatus.setTextColor(0xFFFFC078);
+            }
+            return;
+        }
+        byte[] raw = buildSettledEffectCommand(mode, foregroundColor, backgroundColor,
+                speed, direction, foregroundPercent, backgroundPercent, brightness);
+        // Keep only the newest animation frame if the controller is still processing
+        // the previous write. This prevents a slow BLE link from building a stale queue.
+        pendingBleFrames.clear();
+        pendingBleFrames.add(encodeUpperTransport(raw, 0x0B));
+        drainBleCommandQueue();
+    }
+
+    private void stopDynamicProgram(boolean userInitiated) {
+        if (!dynamicProgramRunning) return;
+        dynamicProgramRunning = false;
+        if (dynamicProgramTask != null) handler.removeCallbacks(dynamicProgramTask);
+        dynamicProgramTask = null;
+        dynamicProgramType = -1;
+        if (dynamicProgramStopButton != null) {
+            dynamicProgramStopButton.setEnabled(false);
+            dynamicProgramStopButton.setAlpha(0.45f);
+        }
+        if (dynamicProgramStatus != null) {
+            dynamicProgramStatus.setText(userInitiated ? "Программа остановлена." : "Программа остановлена.");
+            dynamicProgramStatus.setTextColor(MUTED);
+        }
+        if (selectedEffectLabel != null) selectedEffectLabel.setText(classicEffectName());
+        if (classicSelectionLabel != null) {
+            classicSelectionLabel.setText("Режим с цветами · " + classicEffectName());
+        }
+        if (effectPreviewView != null) updateClassicPreview();
     }
 
     private int currentClassicId() {
@@ -525,6 +708,7 @@ public class MainActivity extends Activity {
     }
 
     private void changeClassicSelection(int delta) {
+        if (dynamicProgramRunning) stopDynamicProgram(false);
         if (classicCategory == 0) classicEffectId = ((classicEffectId - 1 + delta + 100) % 100) + 1;
         else classicSettledId = ((classicSettledId - 1 + delta + 10) % 10) + 1;
         refreshClassicCarousel(); updateClassicPreview(); applyClassicEffect();
@@ -547,6 +731,7 @@ public class MainActivity extends Activity {
             lp.setMargins(dp(3), dp(7), dp(3), dp(7));
             classicCarouselRow.addView(item, lp);
             item.setOnClickListener(v -> {
+                if (dynamicProgramRunning) stopDynamicProgram(false);
                 if (classicCategory == 0) classicEffectId = itemId; else classicSettledId = itemId;
                 refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview(); applyClassicEffect();
             });
@@ -577,18 +762,24 @@ public class MainActivity extends Activity {
         Button fgButton = new Button(this); fgButton.setText(" ");
         fgButton.setBackground(rounded(customPalette[0], 12, 0xFF888888));
         fg.addView(fgButton, new LinearLayout.LayoutParams(dp(72), dp(42)));
-        fgButton.setOnClickListener(v -> showRgbColorDialog(customPalette[0], "Передний цвет", value -> {
+        fgButton.setOnClickListener(v -> {
+            if (dynamicProgramRunning) stopDynamicProgram(false);
+            showRgbColorDialog(customPalette[0], "Передний цвет", value -> {
             customPalette[0] = value; refreshClassicControls(); updateClassicPreview();
-        }));
+            });
+        });
         LinearLayout bg = new LinearLayout(this); bg.setOrientation(LinearLayout.VERTICAL);
         bg.setPadding(dp(18), 0, 0, 0);
         bg.addView(text("Фоновый цвет", 12, MUTED, false));
         Button bgButton = new Button(this); bgButton.setText(" ");
         bgButton.setBackground(rounded(effectBackgroundColor, 12, 0xFF888888));
         bg.addView(bgButton, new LinearLayout.LayoutParams(dp(72), dp(42)));
-        bgButton.setOnClickListener(v -> showRgbColorDialog(effectBackgroundColor, "Фоновый цвет", value -> {
+        bgButton.setOnClickListener(v -> {
+            if (dynamicProgramRunning) stopDynamicProgram(false);
+            showRgbColorDialog(effectBackgroundColor, "Фоновый цвет", value -> {
             effectBackgroundColor = value; refreshClassicControls(); updateClassicPreview();
-        }));
+            });
+        });
         colorRow.addView(fg); colorRow.addView(bg); effectSettingsCard.addView(colorRow);
         addParameterSlider(effectSettingsCard, "Интенсивность переднего цвета", foregroundPercent,
                 value -> foregroundPercent = value, true);
@@ -597,6 +788,7 @@ public class MainActivity extends Activity {
 
         Button direction = primaryButton("Направление: " + (effectDirection == 1 ? "Вперёд →" : "Назад ←"));
         direction.setOnClickListener(v -> {
+            if (dynamicProgramRunning) stopDynamicProgram(false);
             effectDirection = effectDirection == 1 ? 2 : 1;
             direction.setText("Направление: " + (effectDirection == 1 ? "Вперёд →" : "Назад ←"));
             updateClassicPreview(); applyClassicEffect();
@@ -612,7 +804,10 @@ public class MainActivity extends Activity {
                 12, gattConnected && writeCharacteristic != null ? 0xFF35C77A : 0xFFFFC078, false);
         effectStatus.setPadding(0, dp(8), 0, 0); effectSettingsCard.addView(effectStatus);
         Button apply = primaryButton("Применить эффект и цвета");
-        apply.setOnClickListener(v -> applyClassicEffect());
+        apply.setOnClickListener(v -> {
+            if (dynamicProgramRunning) stopDynamicProgram(false);
+            applyClassicEffect();
+        });
         effectSettingsCard.addView(apply, fullWidthParams(dp(48)));
         updateClassicPreview();
     }
@@ -2221,6 +2416,7 @@ public class MainActivity extends Activity {
     }
 
     private void disconnectGatt() {
+        if (dynamicProgramRunning) stopDynamicProgram(false);
         connecting = false;
         gattConnected = false;
         writeCharacteristic = null;
@@ -2644,6 +2840,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopBleScan();
+        if (dynamicProgramRunning) stopDynamicProgram(false);
         closeGattQuietly();
         super.onDestroy();
     }
