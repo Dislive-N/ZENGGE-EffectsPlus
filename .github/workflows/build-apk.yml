@@ -35,19 +35,19 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.15.apk
+          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.16.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZENGGE-EffectsPlus-v0.2.15
-          path: ZENGGE-EffectsPlus-v0.2.15.apk
+          name: ZENGGE-EffectsPlus-v0.2.16
+          path: ZENGGE-EffectsPlus-v0.2.16.apk
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.15
-          name: ZENGGE Effects+ v0.2.15
+          tag_name: v0.2.16
+          name: ZENGGE Effects+ v0.2.16
           body: |
             Для стандартного профиля контроллера 0x00AD добавлена библиотека обычных заводских эффектов 1–100 через команду Symphony 0x42.
             Добавлены 10 цветовых режимов Settled Mode через команду 0x41 с настраиваемыми передним и фоновым цветами, скоростью, интенсивностью и направлением.
@@ -57,9 +57,11 @@ jobs:
             Предпросмотр показывает отдельные лампочки на проводе и выбранные цвета. Точную анимацию 100 заводских эффектов формирует прошивка контроллера; она не имитируется как достоверная.
             Для устройств 0x00AD с BLE-именем IOTBT сохранён отдельный DIY-редактор E1 01 и 22 пользовательских режима.
             Сохранены BLE-подключение, имя APK, иконка и постоянная подпись.
-            Имя файла: ZENGGE-EffectsPlus-v0.2.15.apk
+            Исправлены обновление состояния BLE в UI-потоке, сброс выбора при переходе во вкладку цвета и ползунок плотности с нулевым значением.
+            Предпросмотр заводских анимаций больше не подменяет реальные рисунки прошивки искусственной анимацией.
+            Имя файла: ZENGGE-EffectsPlus-v0.2.16.apk
           draft: false
           prerelease: false
-          files: ZENGGE-EffectsPlus-v0.2.15.apk
+          files: ZENGGE-EffectsPlus-v0.2.16.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
