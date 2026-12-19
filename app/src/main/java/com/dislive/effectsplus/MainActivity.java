@@ -470,7 +470,7 @@ public class MainActivity extends Activity {
         savePreset.setOnClickListener(v -> {
             String name = presetName.getText().toString().trim();
             if (name.isEmpty()) name = "Мой эффект " + (loadCustomEffects().length() + 1);
-            saveCustomEffect(name, selectedEffectId, customPalette, effectSpeed, effectBrightness);
+            saveCustomEffect(name, selectedEffectId, customPalette, effectSpeed, effectBrightness, effectDensity, effectDirection);
             showTab(1);
         });
         paletteCard.addView(savePreset, fullWidthParams(dp(46)));
