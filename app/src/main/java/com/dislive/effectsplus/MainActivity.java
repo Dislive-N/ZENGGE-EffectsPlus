@@ -6,209 +6,574 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.location.LocationManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Locale;
+import java.util.Map;
 
 public class MainActivity extends Activity {
-    private final int[] palette = new int[] {
-            Color.BLUE, Color.GREEN, Color.RED, 0xFFFF8800
-    };
-    private TextView scanStatus;
-    private BluetoothLeScanner scanner;
+    private static final int BG = 0xFF111116;
+    private static final int PANEL = 0xFF1B1B22;
+    private static final int ROW = 0xFF17171D;
+    private static final int BLUE = 0xFF2196F3;
+    private static final int TEXT = 0xFFF5F5F7;
+    private static final int MUTED = 0xFFB4B4BC;
+    private static final int DIVIDER = 0xFF303038;
+    private static final String TARGET_MAC = "0865F0BE3F54";
+    private static final String TARGET_NAME = "Контроллер 3F54";
+    private static final int REQUEST_BLUETOOTH = 77;
+    private static final long SCAN_DURATION_MS = 25000L;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Set<String> foundDevices = new LinkedHashSet<>();
+    private final Map<String, String> foundDevices = new LinkedHashMap<>();
+    private BluetoothLeScanner scanner;
+    private boolean scanning = false;
+    private boolean targetFound = false;
+
+    private LinearLayout content;
+    private LinearLayout tabs;
+    private TextView statusTitle;
+    private TextView statusSubtitle;
+    private TextView resultList;
+    private Button scanButton;
+    private int selectedTab = 2;
+
+    private final Runnable stopScanTask = new Runnable() {
+        @Override public void run() {
+            stopBleScan();
+            if (targetFound) {
+                setConnectionStatus("Контроллер найден", "MAC совпадает с устройством 3F54", true);
+            } else if (foundDevices.isEmpty()) {
+                setConnectionStatus("Устройства не обнаружены",
+                        "Проверь питание контроллера и повтори поиск рядом с ним.", false);
+            } else {
+                setConnectionStatus("Контроллер 3F54 пока не найден",
+                        "Ниже показаны все BLE-устройства поблизости. Ищи адрес 08:65:F0:BE:3F:54.", false);
+            }
+            updateResultList();
+            if (scanButton != null) scanButton.setText("Повторить поиск");
+        }
+    };
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(Color.BLACK);
+        getWindow().getDecorView().setSystemUiVisibility(0);
+        buildShell();
+        showTab(2);
+    }
 
+    private void buildShell() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(22, 24, 22, 20);
-        root.setBackgroundColor(Color.rgb(16, 21, 29));
+        root.setBackgroundColor(BG);
 
-        root.addView(label("ZENGGE Effects+", 26, Color.WHITE));
-        root.addView(label("Дополнительные эффекты LED", 14, 0xFF9EADBD));
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(20), dp(12), dp(20), dp(8));
+        toolbar.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout preview = new LinearLayout(this);
-        preview.setOrientation(LinearLayout.HORIZONTAL);
-        preview.setGravity(Gravity.CENTER);
-        preview.setPadding(0, 26, 0, 26);
-        for (int i = 0; i < 24; i++) {
-            View led = new View(this);
-            led.setBackgroundColor(palette[(i / 2) % palette.length]);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, 30, 1f);
-            lp.setMargins(2, 0, 2, 0);
-            preview.addView(led, lp);
-        }
-        root.addView(preview);
+        TextView title = text("ZENGGE", 25, TEXT, true);
+        toolbar.addView(title);
+        TextView subtitle = text("EFFECTS+", 11, BLUE, true);
+        subtitle.setLetterSpacing(0.18f);
+        toolbar.addView(subtitle);
+        root.addView(toolbar);
 
-        root.addView(label("Режим эффекта", 14, Color.WHITE));
-        Spinner modes = new Spinner(this);
-        String[] modeNames = {
-                "Цветные группы", "Синхронное мерцание", "Независимые группы",
-                "Попеременное включение", "Шахматное мерцание",
-                "Случайные вспышки", "Пульсация"
-        };
-        modes.setAdapter(new ArrayAdapter<String>(
-                this, android.R.layout.simple_spinner_dropdown_item, modeNames));
-        root.addView(modes);
-
-        root.addView(slider("Ширина группы", 1, 12, 2));
-        root.addView(slider("Промежуток", 0, 10, 0));
-        root.addView(slider("Скорость", 1, 100, 50));
-        root.addView(slider("Яркость", 1, 100, 100));
-
-        Button scan = new Button(this);
-        scan.setText("Найти BLE-контроллер");
-        scan.setOnClickListener(v -> startBleScan());
-        root.addView(scan);
-
-        scanStatus = label("Контроллер не подключён. Пока доступен предпросмотр.",
-                13, 0xFFB7C4D2);
-        root.addView(scanStatus);
-        root.addView(label(
-                "Важно: команды управления лентой пока не отправляются. " +
-                "Сначала нужно подтвердить BLE-протокол именно контроллера 3F54.",
-                12, 0xFFFFC078));
+        tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(dp(12), dp(4), dp(12), dp(8));
+        root.addView(tabs);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(root);
-        setContentView(scroll);
+        scroll.setFillViewport(true);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(8), dp(18), dp(28));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+        rebuildTabs();
     }
 
-    private TextView label(String text, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setPadding(0, 8, 0, 8);
-        return view;
+    private void rebuildTabs() {
+        tabs.removeAllViews();
+        String[] names = {"Цвет", "DIY", "Устройство"};
+        for (int i = 0; i < names.length; i++) {
+            final int index = i;
+            TextView tab = text(names[i], 14, selectedTab == i ? BLUE : MUTED, selectedTab == i);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(8), dp(12), dp(8), dp(12));
+            if (selectedTab == i) {
+                GradientDrawable bg = rounded(0x222196F3, 10, 0x662196F3);
+                tab.setBackground(bg);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            tabs.addView(tab, lp);
+            tab.setOnClickListener(v -> showTab(index));
+        }
     }
 
-    private View slider(String title, int min, int max, int initial) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(0, 6, 0, 4);
-        box.addView(label(title, 14, Color.WHITE));
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(max - min);
-        bar.setProgress(initial - min);
-        box.addView(bar);
-        return box;
+    private void showTab(int index) {
+        selectedTab = index;
+        rebuildTabs();
+        content.removeAllViews();
+        if (index == 0) showColorPage();
+        else if (index == 1) showDiyPage();
+        else showDevicePage();
     }
 
-    private void startBleScan() {
-        BluetoothManager manager =
-                (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
-        BluetoothAdapter adapter = manager != null ? manager.getAdapter() : null;
-        if (adapter == null || !adapter.isEnabled()) {
-            scanStatus.setText("Включи Bluetooth на телефоне.");
+    private void showDevicePage() {
+        addSection("Информация об устройстве");
+        LinearLayout statusCard = card();
+        LinearLayout statusLine = new LinearLayout(this);
+        statusLine.setGravity(Gravity.CENTER_VERTICAL);
+        View dot = new View(this);
+        dot.setBackground(rounded(targetFound ? 0xFF35C77A : 0xFFFFB74D, 50, Color.TRANSPARENT));
+        statusLine.addView(dot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        LinearLayout statusText = new LinearLayout(this);
+        statusText.setOrientation(LinearLayout.VERTICAL);
+        statusText.setPadding(dp(12), 0, 0, 0);
+        statusTitle = text("Контроллер не подключён", 16, TEXT, true);
+        statusSubtitle = text("Найди устройство по Bluetooth LE", 13, MUTED, false);
+        statusText.addView(statusTitle);
+        statusText.addView(statusSubtitle);
+        statusLine.addView(statusText, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        statusCard.addView(statusLine);
+        content.addView(statusCard);
+
+        addSection("Основная информация");
+        LinearLayout infoCard = card();
+        addInfoRow(infoCard, "Имя", TARGET_NAME);
+        addDivider(infoCard);
+        addInfoRow(infoCard, "Версия прошивки", "80.00AD.1F.0D,V10");
+        addDivider(infoCard);
+        addInfoRow(infoCard, "MAC-адрес", "08:65:F0:BE:3F:54");
+        content.addView(infoCard);
+
+        addSection("Подключение");
+        scanButton = primaryButton(scanning ? "Поиск устройств…" : "Найти контроллер");
+        scanButton.setOnClickListener(v -> {
+            if (scanning) stopBleScan();
+            else beginBleScan();
+        });
+        content.addView(scanButton, fullWidthParams(dp(52)));
+        TextView scanHint = text("Поиск идёт до 25 секунд. Приложение показывает все найденные BLE-устройства, даже если у них нет имени.", 12, MUTED, false);
+        scanHint.setPadding(dp(2), dp(8), dp(2), dp(8));
+        content.addView(scanHint);
+
+        LinearLayout results = card();
+        addInfoRow(results, "Результаты поиска", "Устройства появятся здесь");
+        resultList = text("", 13, MUTED, false);
+        resultList.setPadding(dp(2), dp(8), dp(2), dp(2));
+        results.addView(resultList);
+        content.addView(results);
+
+        TextView note = text("Если контроллер не появляется: включи питание ленты, поднеси телефон ближе и временно закрой оригинальное приложение ZENGGE. На Android 6–11 также должна быть включена геолокация.", 12, 0xFFFFC078, false);
+        note.setPadding(dp(2), dp(12), dp(2), dp(4));
+        content.addView(note);
+    }
+
+    private void showColorPage() {
+        addSection("Цвет и яркость");
+        LinearLayout card = card();
+        TextView previewLabel = text("Предпросмотр ленты", 15, TEXT, true);
+        card.addView(previewLabel);
+        LinearLayout strip = new LinearLayout(this);
+        strip.setGravity(Gravity.CENTER);
+        strip.setPadding(0, dp(22), 0, dp(22));
+        int[] colors = {0xFF1769FF, 0xFF19C66A, 0xFFFF3030, 0xFFFF8A00};
+        for (int i = 0; i < 24; i++) {
+            View led = new View(this);
+            led.setBackground(rounded(colors[(i / 2) % colors.length], 4, Color.TRANSPARENT));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(26), 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            strip.addView(led, lp);
+        }
+        card.addView(strip);
+        addDivider(card);
+        addSlider(card, "Яркость", 100, 100, "%");
+        content.addView(card);
+
+        addSection("Быстрые цвета");
+        LinearLayout swatches = card();
+        int[] swatchColors = {Color.WHITE, 0xFFFF3030, 0xFFFF8A00, 0xFFFFD600,
+                0xFF20C66A, 0xFF168BFF, 0xFF8A3FFC, 0xFFFF4FC3};
+        LinearLayout swatchRow = new LinearLayout(this);
+        swatchRow.setGravity(Gravity.CENTER);
+        for (int c : swatchColors) {
+            View circle = new View(this);
+            circle.setBackground(rounded(c, 50, 0xFF55555D));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+            lp.setMargins(dp(3), dp(6), dp(3), dp(6));
+            swatchRow.addView(circle, lp);
+        }
+        swatches.addView(swatchRow);
+        content.addView(swatches);
+        TextView hint = text("Это пока визуальный экран: команды изменения цвета на контроллер ещё не отправляются.", 12, 0xFFFFC078, false);
+        hint.setPadding(dp(2), dp(10), dp(2), dp(4));
+        content.addView(hint);
+    }
+
+    private void showDiyPage() {
+        addSection("DIY — пользовательские эффекты");
+        TextView intro = text("Выбери эффект для предпросмотра. Реальное воспроизведение на ленте будет добавлено после подтверждения BLE-протокола 3F54.", 12, MUTED, false);
+        intro.setPadding(dp(2), 0, dp(2), dp(12));
+        content.addView(intro);
+
+        String[] modes = {
+                "Волна", "Метеор", "Стример", "Строительные блоки",
+                "Проточная вода", "Гнаться", "Скачки", "Цикл",
+                "Дышать", "Прыжок", "Строб", "Звёзды мерцают",
+                "Звёзды подмигивают", "Предупреждение", "Столкновение",
+                "Фейерверк", "Комета", "Градиентный метеор", "Вулкан",
+                "Сверхсветовая", "Радужный мост", "Градиент наложения",
+                "Статический градиент"
+        };
+        LinearLayout list = card();
+        for (int i = 0; i < modes.length; i++) {
+            final String mode = modes[i];
+            TextView row = text(mode, 15, TEXT, false);
+            row.setPadding(dp(4), dp(14), dp(4), dp(14));
+            row.setOnClickListener(v -> {
+                for (int j = 0; j < list.getChildCount(); j++) {
+                    View child = list.getChildAt(j);
+                    if (child instanceof TextView) child.setBackgroundColor(child == row ? 0x332196F3 : Color.TRANSPARENT);
+                }
+            });
+            list.addView(row);
+            if (i < modes.length - 1) addDivider(list);
+        }
+        content.addView(list);
+    }
+
+    private void beginBleScan() {
+        BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null) {
+            setConnectionStatus("Bluetooth недоступен", "Телефон не поддерживает Bluetooth.", false);
+            return;
+        }
+        if (!adapter.isEnabled()) {
+            setConnectionStatus("Bluetooth выключен", "Включи Bluetooth и нажми поиск ещё раз.", false);
+            try { startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); }
+            catch (Exception ignored) { }
             return;
         }
 
         if (Build.VERSION.SDK_INT >= 31) {
             List<String> missing = new ArrayList<>();
-            if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
-                    != PackageManager.PERMISSION_GRANTED) {
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED)
                 missing.add(Manifest.permission.BLUETOOTH_SCAN);
-            }
-            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                    != PackageManager.PERMISSION_GRANTED) {
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
                 missing.add(Manifest.permission.BLUETOOTH_CONNECT);
-            }
             if (!missing.isEmpty()) {
-                requestPermissions(missing.toArray(new String[0]), 77);
+                requestPermissions(missing.toArray(new String[0]), REQUEST_BLUETOOTH);
                 return;
             }
-        } else if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                    new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 77);
+        } else if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQUEST_BLUETOOTH);
             return;
         }
 
-        scanner = adapter.getBluetoothLeScanner();
-        if (scanner == null) {
-            scanStatus.setText("BLE-сканирование недоступно на этом телефоне.");
+        if (Build.VERSION.SDK_INT <= 30 && !isLocationEnabled()) {
+            setConnectionStatus("Включи геолокацию", "На Android 6–11 BLE-поиск может не работать при выключенной геолокации.", false);
             return;
         }
+        startBleScan();
+    }
 
-        foundDevices.clear();
-        scanStatus.setText("Поиск устройств…");
+    private boolean isLocationEnabled() {
         try {
-            scanner.startScan(scanCallback);
-            handler.postDelayed(() -> {
-                try {
-                    if (scanner != null) scanner.stopScan(scanCallback);
-                } catch (SecurityException ignored) { }
-                if (foundDevices.isEmpty()) {
-                    scanStatus.setText(
-                            "Устройства не найдены. Поднеси контроллер ближе и повтори поиск.");
-                } else {
-                    StringBuilder text = new StringBuilder("Найдено:\n");
-                    for (String item : foundDevices) text.append(item).append("\n");
-                    scanStatus.setText(text.toString());
-                }
-            }, 10000);
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return false;
+            if (Build.VERSION.SDK_INT >= 28) return lm.isLocationEnabled();
+            return lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void startBleScan() {
+        if (scanning) stopBleScan();
+        BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            setConnectionStatus("Bluetooth выключен", "Включи Bluetooth и повтори поиск.", false);
+            return;
+        }
+        try {
+            scanner = adapter.getBluetoothLeScanner();
+            if (scanner == null) {
+                setConnectionStatus("BLE-сканер недоступен", "Проверь, что Bluetooth включён на телефоне.", false);
+                return;
+            }
+            foundDevices.clear();
+            targetFound = false;
+            scanning = true;
+            if (scanButton != null) scanButton.setText("Остановить поиск");
+            setConnectionStatus("Идёт поиск устройств…", "Сканирование BLE в режиме повышенной чувствительности.", false);
+            updateResultList();
+
+            ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .setReportDelay(0)
+                    .build();
+
+            // No filters: some LED controllers advertise without a local name or
+            // use service data that is not known in advance. Collect every BLE result.
+            scanner.startScan(null, settings, scanCallback);
+            handler.removeCallbacks(stopScanTask);
+            handler.postDelayed(stopScanTask, SCAN_DURATION_MS);
         } catch (SecurityException e) {
-            scanStatus.setText("Нет разрешения Bluetooth: " + e.getMessage());
+            scanning = false;
+            setConnectionStatus("Нет разрешения Bluetooth", "Разреши доступ к устройствам поблизости в настройках Android.", false);
+            if (scanButton != null) scanButton.setText("Повторить поиск");
+        } catch (Exception e) {
+            scanning = false;
+            setConnectionStatus("Не удалось запустить BLE-поиск", e.getClass().getSimpleName() + ": " + safeMessage(e), false);
+            if (scanButton != null) scanButton.setText("Повторить поиск");
         }
     }
 
     private final ScanCallback scanCallback = new ScanCallback() {
-        @Override
-        public void onScanResult(int callbackType, ScanResult result) {
-            try {
-                String name = result.getDevice().getName();
-                if (name == null || name.trim().isEmpty()) name = "Без имени";
-                foundDevices.add(name + " — " + result.getDevice().getAddress()
-                        + " (RSSI " + result.getRssi() + ")");
-                scanStatus.setText("Найдено устройств: " + foundDevices.size());
-            } catch (SecurityException ignored) { }
+        @Override public void onScanResult(int callbackType, ScanResult result) {
+            handleScanResult(result);
+        }
+
+        @Override public void onBatchScanResults(List<ScanResult> results) {
+            for (ScanResult result : results) handleScanResult(result);
+        }
+
+        @Override public void onScanFailed(int errorCode) {
+            runOnUiThread(() -> {
+                scanning = false;
+                handler.removeCallbacks(stopScanTask);
+                setConnectionStatus("Ошибка BLE-сканирования",
+                        scanErrorText(errorCode) + " (код " + errorCode + ")", false);
+                if (scanButton != null) scanButton.setText("Повторить поиск");
+            });
         }
     };
 
+    private void handleScanResult(ScanResult result) {
+        String address = "неизвестный адрес";
+        String name = null;
+        try {
+            address = result.getDevice().getAddress();
+            name = result.getDevice().getName();
+        } catch (SecurityException ignored) { }
+
+        ScanRecord record = result.getScanRecord();
+        if (record != null && (name == null || name.trim().isEmpty())) name = record.getDeviceName();
+        if (name == null || name.trim().isEmpty()) name = "Без имени";
+        String normalized = address.replace(":", "").replace("-", "").toUpperCase(Locale.ROOT);
+        boolean isTarget = TARGET_MAC.equals(normalized)
+                || name.toUpperCase(Locale.ROOT).contains("3F54");
+        String label = (isTarget ? "★ КОНТРОЛЛЕР 3F54 — " : "") + name
+                + "  •  " + address + "  •  RSSI " + result.getRssi() + " dBm";
+        String finalAddress = address;
+        String finalLabel = label;
+        runOnUiThread(() -> {
+            foundDevices.put(finalAddress, finalLabel);
+            if (isTarget) {
+                targetFound = true;
+                setConnectionStatus("Контроллер найден", "Обнаружен контроллер 3F54. Для управления нужно подключение.", true);
+            } else if (scanning && !targetFound) {
+                setConnectionStatus("Идёт поиск… найдено: " + foundDevices.size(),
+                        "Проверяю адрес контроллера 08:65:F0:BE:3F:54.", false);
+            }
+            updateResultList();
+        });
+    }
+
+    private void stopBleScan() {
+        handler.removeCallbacks(stopScanTask);
+        if (scanner != null && scanning) {
+            try { scanner.stopScan(scanCallback); }
+            catch (SecurityException ignored) { }
+            catch (Exception ignored) { }
+        }
+        scanning = false;
+        if (scanButton != null) scanButton.setText("Повторить поиск");
+    }
+
+    private void updateResultList() {
+        if (resultList == null) return;
+        if (foundDevices.isEmpty()) {
+            resultList.setText(scanning ? "Ожидаю рекламные BLE-пакеты…" : "Пока нет найденных устройств.");
+            return;
+        }
+        StringBuilder builder = new StringBuilder();
+        for (String line : foundDevices.values()) {
+            builder.append("• ").append(line).append("\n\n");
+        }
+        resultList.setText(builder.toString().trim());
+    }
+
+    private String scanErrorText(int code) {
+        switch (code) {
+            case ScanCallback.SCAN_FAILED_ALREADY_STARTED: return "Сканирование уже запущено";
+            case ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED: return "Android не зарегистрировал приложение в BLE";
+            case ScanCallback.SCAN_FAILED_INTERNAL_ERROR: return "Внутренняя ошибка Bluetooth";
+            case ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED: return "Телефон не поддерживает этот режим BLE";
+            case ScanCallback.SCAN_FAILED_OUT_OF_HARDWARE_RESOURCES: return "Не хватает ресурсов Bluetooth";
+            case ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY: return "Слишком частые попытки сканирования";
+            default: return "Неизвестная ошибка Bluetooth";
+        }
+    }
+
+    private String safeMessage(Exception e) {
+        String message = e.getMessage();
+        return message == null || message.trim().isEmpty() ? "без подробностей" : message;
+    }
+
+    private void setConnectionStatus(String title, String subtitle, boolean success) {
+        if (statusTitle != null) statusTitle.setText(title);
+        if (statusSubtitle != null) statusSubtitle.setText(subtitle);
+    }
+
+    private void addSection(String title) {
+        TextView heading = text(title, 16, BLUE, false);
+        heading.setPadding(dp(2), dp(18), dp(2), dp(10));
+        content.addView(heading);
+    }
+
+    private LinearLayout card() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(12));
+        box.setBackground(rounded(PANEL, 12, Color.TRANSPARENT));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(8);
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    private void addInfoRow(LinearLayout parent, String title, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(2), dp(9), dp(2), dp(9));
+        row.addView(text(title, 15, TEXT, false));
+        row.addView(text(value, 14, MUTED, false));
+        parent.addView(row);
+    }
+
+    private void addDivider(LinearLayout parent) {
+        View divider = new View(this);
+        divider.setBackgroundColor(DIVIDER);
+        parent.addView(divider, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+    }
+
+    private void addSlider(LinearLayout parent, String name, int maximum, int initial, String suffix) {
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = text(name, 14, TEXT, false);
+        TextView value = text(initial + suffix, 13, MUTED, false);
+        titleRow.addView(label, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        titleRow.addView(value);
+        parent.addView(titleRow);
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(maximum);
+        seek.setProgress(initial);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText(progress + suffix);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        parent.addView(seek);
+    }
+
+    private Button primaryButton(String value) {
+        Button button = new Button(this);
+        button.setText(value);
+        button.setTextColor(Color.WHITE);
+        button.setAllCaps(false);
+        button.setTextSize(15);
+        button.setBackground(rounded(BLUE, 12, Color.TRANSPARENT));
+        return button;
+    }
+
+    private LinearLayout.LayoutParams fullWidthParams(int height) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, height);
+        lp.topMargin = dp(4);
+        return lp;
+    }
+
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
+    private GradientDrawable rounded(int color, int radius, int strokeColor) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (strokeColor != Color.TRANSPARENT) drawable.setStroke(dp(1), strokeColor);
+        return drawable;
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
     @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions,
-                                           int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == 77 && grantResults.length > 0) {
-            boolean granted = true;
+        if (requestCode == REQUEST_BLUETOOTH) {
+            boolean granted = grantResults.length > 0;
             for (int result : grantResults) {
                 if (result != PackageManager.PERMISSION_GRANTED) granted = false;
             }
-            if (granted) startBleScan();
-            else if (scanStatus != null) scanStatus.setText(
-                    "Разрешение Bluetooth не выдано.");
+            if (granted) beginBleScan();
+            else setConnectionStatus("Нет разрешения", "Разреши Bluetooth / Устройства поблизости в настройках приложения.", false);
         }
     }
 
     @Override
     protected void onDestroy() {
-        try {
-            if (scanner != null) scanner.stopScan(scanCallback);
-        } catch (SecurityException ignored) { }
+        stopBleScan();
         super.onDestroy();
     }
 }
