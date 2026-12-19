@@ -2,6 +2,7 @@ package com.dislive.effectsplus;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -18,6 +19,7 @@ import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -32,6 +34,7 @@ import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -39,6 +42,8 @@ import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -93,6 +98,8 @@ public class MainActivity extends Activity {
     private int selectedEffectId = 1;
     private int effectSpeed = 80;
     private int effectBrightness = 100;
+    private int[] customPalette = {0xFFFF3030, 0xFFFFD600, 0xFF20C66A, 0xFF168BFF, 0xFF8A3FFC, 0xFFFF4FC3};
+    private final List<Button> paletteButtons = new ArrayList<>();
     private TextView effectStatus;
     private TextView effectIdLabel;
 
@@ -168,7 +175,7 @@ public class MainActivity extends Activity {
 
     private void rebuildTabs() {
         tabs.removeAllViews();
-        String[] names = {"Цвет", "DIY", "Устройство"};
+        String[] names = {"Цвет", "DIY", "Устройство", "Лента"};
         for (int i = 0; i < names.length; i++) {
             final int index = i;
             TextView tab = text(names[i], 14, selectedTab == i ? BLUE : MUTED, selectedTab == i);
@@ -192,7 +199,45 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         if (index == 0) showColorPage();
         else if (index == 1) showDiyPage();
-        else showDevicePage();
+        else if (index == 2) showDevicePage();
+        else showStripPage();
+    }
+
+    private void showStripPage() {
+        addSection("Параметры ленты");
+        TextView intro = text("Технические данные контроллера и состояние BLE-соединения. Неизвестные параметры не подменяются предположениями.", 12, MUTED, false);
+        intro.setPadding(0, 0, 0, dp(10));
+        content.addView(intro);
+
+        LinearLayout info = card();
+        addInfoRow(info, "Контроллер", TARGET_NAME);
+        addDivider(info);
+        addInfoRow(info, "Модель протокола", String.format(Locale.ROOT, "0x%04X", controllerProductId));
+        addDivider(info);
+        addInfoRow(info, "Версия прошивки", "80.00AD.1F.0D,V10");
+        addDivider(info);
+        addInfoRow(info, "BLE / LED", (bleVersion < 0 ? "не считана" : String.valueOf(bleVersion))
+                + " / " + (ledVersion < 0 ? "не считана" : String.valueOf(ledVersion)));
+        addDivider(info);
+        addInfoRow(info, "MTU соединения", String.valueOf(negotiatedMtu) + " байт");
+        addDivider(info);
+        addInfoRow(info, "Сервис управления", "FFFF");
+        addDivider(info);
+        addInfoRow(info, "Запись / ответ", "FF01 / FF02");
+        addDivider(info);
+        addInfoRow(info, "Уведомления BLE", notificationsReady ? "Включены" : "Не подтверждены");
+        addDivider(info);
+        addInfoRow(info, "Количество светодиодов", "Пока не передаётся в распознанном ответе");
+        addDivider(info);
+        addInfoRow(info, "Тип микросхемы (IC)", "Пока не определён");
+        content.addView(info);
+
+        Button refresh = primaryButton("Обновить параметры");
+        refresh.setOnClickListener(v -> sendStateQuery());
+        content.addView(refresh, fullWidthParams(dp(48)));
+        TextView raw = text(lastBleNotification, 11, MUTED, false);
+        raw.setPadding(dp(2), dp(10), dp(2), 0);
+        content.addView(raw);
     }
 
     private void showDevicePage() {
@@ -277,43 +322,58 @@ public class MainActivity extends Activity {
     }
 
     private void showColorPage() {
-        addSection("Цвет и яркость");
-        LinearLayout card = card();
-        TextView previewLabel = text("Предпросмотр ленты", 15, TEXT, true);
-        card.addView(previewLabel);
-        LinearLayout strip = new LinearLayout(this);
-        strip.setGravity(Gravity.CENTER);
-        strip.setPadding(0, dp(22), 0, dp(22));
-        int[] colors = {0xFF1769FF, 0xFF19C66A, 0xFFFF3030, 0xFFFF8A00};
-        for (int i = 0; i < 24; i++) {
-            View led = new View(this);
-            led.setBackground(rounded(colors[(i / 2) % colors.length], 4, Color.TRANSPARENT));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(26), 1f);
-            lp.setMargins(dp(2), 0, dp(2), 0);
-            strip.addView(led, lp);
-        }
-        card.addView(strip);
-        addDivider(card);
-        addSlider(card, "Яркость", 100, 100, "%");
-        content.addView(card);
+        addSection("Выбор цвета");
+        LinearLayout colorCard = card();
+        TextView preview = text("Текущий цвет", 15, TEXT, true);
+        colorCard.addView(preview);
+        View sample = new View(this);
+        sample.setBackground(rounded(customPalette[0], 14, 0xFF55555D));
+        LinearLayout.LayoutParams sampleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(58));
+        sampleLp.topMargin = dp(10);
+        colorCard.addView(sample, sampleLp);
+        Button choose = primaryButton("Выбрать цвет");
+        choose.setOnClickListener(v -> showColorPickerDialog(0, () -> sample.setBackground(
+                rounded(customPalette[0], 14, 0xFF55555D))));
+        colorCard.addView(choose, fullWidthParams(dp(46)));
+        addEffectSlider(colorCard, "Яркость", effectBrightness, false);
+        effectStatus = text(gattConnected ? "Контроллер подключён." : "Сначала подключись к контроллеру.", 12,
+                gattConnected ? 0xFF35C77A : 0xFFFFC078, false);
+        effectStatus.setPadding(0, dp(8), 0, 0);
+        colorCard.addView(effectStatus);
+        Button apply = primaryButton("Применить цвет к ленте");
+        apply.setOnClickListener(v -> {
+            selectedEffectId = 101;
+            applySelectedEffectWithPalette(new int[]{customPalette[0]});
+        });
+        colorCard.addView(apply, fullWidthParams(dp(48)));
+        content.addView(colorCard);
 
         addSection("Быстрые цвета");
-        LinearLayout swatches = card();
-        int[] swatchColors = {Color.WHITE, 0xFFFF3030, 0xFFFF8A00, 0xFFFFD600,
+        LinearLayout quick = card();
+        int[] presets = {Color.WHITE, 0xFFFF3030, 0xFFFF8A00, 0xFFFFD600,
                 0xFF20C66A, 0xFF168BFF, 0xFF8A3FFC, 0xFFFF4FC3};
-        LinearLayout swatchRow = new LinearLayout(this);
-        swatchRow.setGravity(Gravity.CENTER);
-        for (int c : swatchColors) {
-            View circle = new View(this);
-            circle.setBackground(rounded(c, 50, 0xFF55555D));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-            lp.setMargins(dp(3), dp(6), dp(3), dp(6));
-            swatchRow.addView(circle, lp);
+        for (int i = 0; i < presets.length; i += 4) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER);
+            for (int j = i; j < Math.min(i + 4, presets.length); j++) {
+                final int color = presets[j];
+                Button swatch = new Button(this);
+                swatch.setText(" ");
+                swatch.setBackground(rounded(color, 50, 0xFF55555D));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                row.addView(swatch, lp);
+                swatch.setOnClickListener(v -> {
+                    customPalette[0] = color;
+                    sample.setBackground(rounded(color, 14, 0xFF55555D));
+                });
+            }
+            quick.addView(row);
         }
-        swatches.addView(swatchRow);
-        content.addView(swatches);
-        TextView hint = text("Это пока визуальный экран: команды изменения цвета на контроллер ещё не отправляются.", 12, 0xFFFFC078, false);
-        hint.setPadding(dp(2), dp(10), dp(2), dp(4));
+        content.addView(quick);
+        TextView hint = text("Цвет отправляется на контроллер командой E1 01 в режиме статического градиента.", 12, MUTED, false);
+        hint.setPadding(dp(2), dp(8), dp(2), dp(4));
         content.addView(hint);
     }
 
@@ -351,6 +411,67 @@ public class MainActivity extends Activity {
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
                 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 101
         };
+
+        addSection("Палитра своего эффекта");
+        LinearLayout paletteCard = card();
+        paletteButtons.clear();
+        LinearLayout paletteRow = new LinearLayout(this);
+        paletteRow.setGravity(Gravity.CENTER);
+        for (int i = 0; i < customPalette.length; i++) {
+            final int slot = i;
+            Button colorButton = new Button(this);
+            colorButton.setText(String.valueOf(i + 1));
+            colorButton.setTextColor(Color.WHITE);
+            colorButton.setAllCaps(false);
+            colorButton.setBackground(rounded(customPalette[i], 10, 0xFF777780));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            lp.setMargins(dp(3), dp(4), dp(3), dp(4));
+            paletteRow.addView(colorButton, lp);
+            paletteButtons.add(colorButton);
+            colorButton.setOnClickListener(v -> showColorPickerDialog(slot, () -> {
+                colorButton.setBackground(rounded(customPalette[slot], 10, 0xFF777780));
+            }));
+        }
+        paletteCard.addView(paletteRow);
+        TextView paletteHint = text("Нажми на любой из шести цветов, чтобы изменить его.", 12, MUTED, false);
+        paletteCard.addView(paletteHint);
+        EditText presetName = new EditText(this);
+        presetName.setSingleLine(true);
+        presetName.setHint("Название своего эффекта");
+        presetName.setTextColor(TEXT);
+        presetName.setHintTextColor(MUTED);
+        presetName.setTextSize(14);
+        presetName.setPadding(dp(10), dp(8), dp(10), dp(8));
+        paletteCard.addView(presetName);
+        Button applyPalette = primaryButton("Применить палитру к выбранному режиму");
+        applyPalette.setOnClickListener(v -> applySelectedEffectWithPalette(customPalette));
+        paletteCard.addView(applyPalette, fullWidthParams(dp(46)));
+        Button savePreset = primaryButton("Сохранить свой эффект");
+        savePreset.setOnClickListener(v -> {
+            String name = presetName.getText().toString().trim();
+            if (name.isEmpty()) name = "Мой эффект " + (loadCustomEffects().length() + 1);
+            saveCustomEffect(name, selectedEffectId, customPalette, effectSpeed, effectBrightness);
+            showTab(1);
+        });
+        paletteCard.addView(savePreset, fullWidthParams(dp(46)));
+        content.addView(paletteCard);
+
+        addSection("Мои эффекты");
+        LinearLayout saved = card();
+        JSONArray savedEffects = loadCustomEffects();
+        if (savedEffects.length() == 0) {
+            saved.addView(text("Здесь появятся сохранённые палитры и настройки.", 12, MUTED, false));
+        } else {
+            for (int i = 0; i < savedEffects.length(); i++) {
+                JSONObject preset = savedEffects.optJSONObject(i);
+                if (preset == null) continue;
+                final JSONObject selected = preset;
+                Button savedButton = primaryButton(preset.optString("name", "Мой эффект"));
+                savedButton.setOnClickListener(v -> applySavedCustomEffect(selected));
+                saved.addView(savedButton, fullWidthParams(dp(44)));
+            }
+        }
+        content.addView(saved);
 
         addSection("Выбери режим");
         LinearLayout list = card();
@@ -450,48 +571,43 @@ public class MainActivity extends Activity {
     }
 
     private byte[] buildSymphonyCustomModeCommand(int model, int speed, int brightness) {
+        return buildSymphonyCustomModeCommand(model, speed, brightness, customPalette);
+    }
+
+    private byte[] buildSymphonyCustomModeCommand(int model, int speed, int brightness, int[] colors) {
         int safeSpeed = Math.max(1, Math.min(100, speed));
         int safeBrightness = Math.max(1, Math.min(100, brightness));
-
-        // Original ZENGGE E1 01 custom mode:
-        // E1 01 00 brightness model modelExpand direction density speed rotate
-        // A1 00 00 00 paletteCount [A1 hueHi hueLo value] * paletteCount
         int modelExpand = (model >= 11 && model <= 13) ? 1 : 0;
-        int direction = 1; // right
-        int density = 100; // value used by captured E1 01 segment presets
-
-        int[][] palette = {
-                {0x00, 0x64}, // red
-                {0x1E, 0x64}, // yellow
-                {0x3C, 0x64}, // green
-                {0x5A, 0x64}, // cyan
-                {0x78, 0x64}, // blue
-                {0x96, 0x64}  // magenta
-        };
-
+        int direction = 1;
+        int density = 100;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write(0xE1);
         out.write(0x01);
-        out.write(0x00);                    // preset, not preview
+        out.write(0x00);
         out.write(safeBrightness);
         out.write(model & 0xFF);
         out.write(modelExpand);
         out.write(direction);
         out.write(density);
         out.write(safeSpeed);
-        out.write(0x00);                    // rotate
-        out.write(0xA1);                    // background colour record
+        out.write(0x00);
+        out.write(0xA1);
         out.write(0x00);
         out.write(0x00);
         out.write(0x00);
-        out.write(palette.length);
-        for (int[] colour : palette) {
+        int count = Math.max(1, Math.min(6, colors == null ? 0 : colors.length));
+        out.write(count);
+        for (int i = 0; i < count; i++) {
+            float[] hsv = new float[3];
+            Color.colorToHSV(colors[i], hsv);
+            int hue = Math.max(0, Math.min(360, Math.round(hsv[0])));
+            int value = Math.max(0, Math.min(100, Math.round(hsv[2] * 100f)));
             out.write(0xA1);
-            out.write(colour[0]);
-            out.write(colour[1]);
-            out.write(0x64);                // value 100%
+            out.write((hue >>> 8) & 0xFF);
+            out.write(hue & 0xFF);
+            out.write(value);
         }
-        return out.toByteArray();           // E1 commands have no checksum
+        return out.toByteArray();
     }
 
     private byte[] buildSymphonyEffectCommand(int effectId, int speed, int brightness) {
@@ -661,6 +777,134 @@ public class MainActivity extends Activity {
                 }
             }, 180);
         }
+    }
+
+    private void showColorPickerDialog(int slot, Runnable onChanged) {
+        int initial = customPalette[slot];
+        int red = Color.red(initial), green = Color.green(initial), blue = Color.blue(initial);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(8), dp(20), dp(4));
+        View preview = new View(this);
+        preview.setBackground(rounded(initial, 12, 0xFF66666F));
+        panel.addView(preview, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        SeekBar r = new SeekBar(this), g = new SeekBar(this), b = new SeekBar(this);
+        addRgbPickerRow(panel, "Красный", r, red);
+        addRgbPickerRow(panel, "Зелёный", g, green);
+        addRgbPickerRow(panel, "Синий", b, blue);
+        Runnable refresh = () -> preview.setBackground(rounded(
+                Color.rgb(r.getProgress(), g.getProgress(), b.getProgress()), 12, 0xFF66666F));
+        r.setOnSeekBarChangeListener(simpleSeekListener(refresh));
+        g.setOnSeekBarChangeListener(simpleSeekListener(refresh));
+        b.setOnSeekBarChangeListener(simpleSeekListener(refresh));
+        new AlertDialog.Builder(this).setTitle("Выбор цвета " + (slot + 1))
+                .setView(panel)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Готово", (dialog, which) -> {
+                    customPalette[slot] = Color.rgb(r.getProgress(), g.getProgress(), b.getProgress());
+                    if (onChanged != null) onChanged.run();
+                }).show();
+    }
+
+    private void addRgbPickerRow(LinearLayout parent, String label, SeekBar seek, int value) {
+        TextView title = text(label + ": " + value, 13, MUTED, false);
+        parent.addView(title);
+        seek.setMax(255);
+        seek.setProgress(value);
+        parent.addView(seek);
+        seek.setTag(title);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                ((TextView) bar.getTag()).setText(label + ": " + progress);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+    }
+
+    private SeekBar.OnSeekBarChangeListener simpleSeekListener(Runnable action) {
+        return new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (bar.getTag() instanceof TextView) {
+                    TextView title = (TextView) bar.getTag();
+                    String current = title.getText().toString();
+                    int separator = current.indexOf(':');
+                    String label = separator >= 0 ? current.substring(0, separator) : "Канал";
+                    title.setText(label + ": " + progress);
+                }
+                if (action != null) action.run();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        };
+    }
+
+    private JSONArray loadCustomEffects() {
+        try {
+            String raw = getSharedPreferences("zengge_effects", MODE_PRIVATE)
+                    .getString("presets", "[]");
+            return new JSONArray(raw);
+        } catch (Exception ignored) { return new JSONArray(); }
+    }
+
+    private void saveCustomEffect(String name, int model, int[] colors, int speed, int brightness) {
+        try {
+            JSONArray all = loadCustomEffects();
+            JSONObject preset = new JSONObject();
+            preset.put("name", name);
+            preset.put("model", model);
+            preset.put("speed", speed);
+            preset.put("brightness", brightness);
+            JSONArray palette = new JSONArray();
+            for (int color : colors) palette.put(color);
+            preset.put("colors", palette);
+            all.put(preset);
+            getSharedPreferences("zengge_effects", MODE_PRIVATE).edit()
+                    .putString("presets", all.toString()).apply();
+            setEffectStatus("Свой эффект «" + name + "» сохранён на телефоне.", false);
+        } catch (Exception e) {
+            setEffectStatus("Не удалось сохранить эффект: " + e.getMessage(), true);
+        }
+    }
+
+    private void applySavedCustomEffect(JSONObject preset) {
+        try {
+            selectedEffectId = preset.optInt("model", 1);
+            effectSpeed = preset.optInt("speed", 80);
+            effectBrightness = preset.optInt("brightness", 100);
+            JSONArray colors = preset.optJSONArray("colors");
+            if (colors != null) {
+                for (int i = 0; i < Math.min(customPalette.length, colors.length()); i++) {
+                    customPalette[i] = colors.optInt(i, customPalette[i]);
+                }
+            }
+            showTab(1);
+            applySelectedEffectWithPalette(customPalette);
+        } catch (Exception e) {
+            setEffectStatus("Не удалось загрузить сохранённый эффект.", true);
+        }
+    }
+
+    private void applySelectedEffectWithPalette(int[] palette) {
+        if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
+            setEffectStatus("Сначала подключись к контроллеру во вкладке «Устройство».", true);
+            return;
+        }
+        if (bleVersion < 0) {
+            setEffectStatus("Не определена BLE-версия. Переподключись к контроллеру через поиск.", true);
+            return;
+        }
+        if (controllerProductId != 0x00AD) {
+            setEffectStatus("Редактор палитры сейчас поддерживает контроллер 0x00AD.", true);
+            return;
+        }
+        byte[] raw = buildSymphonyCustomModeCommand(
+                selectedEffectId, effectSpeed, effectBrightness, palette);
+        pendingBleFrames.add(encodeUpperTransport(raw, 0x0B));
+        setEffectStatus("Отправляю свой эффект · модель " + selectedEffectId
+                + " · " + palette.length + " цветов…", false);
+        drainBleCommandQueue();
     }
 
     private void setEffectStatus(String message, boolean warning) {
