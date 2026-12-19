@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     // Firmware string shown by the original app contains 00AD for controller 3F54.
     // Manufacturer/service advertisement data overrides this fallback when scanned.
     private int controllerProductId = 0x00AD;
+    private String controllerBleName = "";
     private boolean productIdFromAdvert = false;
     private int bleVersion = -1;
     private int ledVersion = -1;
@@ -118,6 +119,12 @@ public class MainActivity extends Activity {
     private LinearLayout effectSettingsCard;
     private LinearLayout paletteEditorContainer;
     private EffectPreviewView effectPreviewView;
+    private int classicCategory = 0; // 0 = 100 factory effects, 1 = 10 colour effects.
+    private int classicEffectId = 1;
+    private int classicSettledId = 1;
+    private HorizontalScrollView classicCarouselScroll;
+    private LinearLayout classicCarouselRow;
+    private TextView classicSelectionLabel;
 
     private LinearLayout content;
     private LinearLayout tabs;
@@ -407,7 +414,285 @@ public class MainActivity extends Activity {
         content.addView(text("Предпросмотр — имитация; физический оттенок зависит от калибровки самой ленты.", 12, MUTED, false));
     }
 
+    private boolean usesClassicModeLibrary() {
+        return controllerProductId == 0x00AD
+                && !controllerBleName.trim().toUpperCase(Locale.ROOT).startsWith("IOTBT");
+    }
+
+
+    private void showClassicDiyPage() {
+        addSection("Предпросмотр гирлянды");
+        LinearLayout previewCard = card();
+        selectedEffectLabel = text("Эффект 1", 15, TEXT, true);
+        previewCard.addView(selectedEffectLabel);
+        effectPreviewView = new EffectPreviewView(this);
+        previewCard.addView(effectPreviewView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(118)));
+        previewCard.addView(text("Показываются выбранные цвета и схема гирлянды. Точную анимацию заводского режима формирует контроллер.",
+                11, MUTED, false));
+        content.addView(previewCard);
+
+        addSection("Библиотека эффектов");
+        LinearLayout categories = new LinearLayout(this);
+        categories.setOrientation(LinearLayout.HORIZONTAL);
+        Button dynamic = primaryButton("Обычные 1–100");
+        Button colored = primaryButton("Цветовые 1–10");
+        dynamic.setTextSize(13); colored.setTextSize(13);
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        left.setMargins(0, 0, dp(5), 0);
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        right.setMargins(dp(5), 0, 0, 0);
+        categories.addView(dynamic, left); categories.addView(colored, right);
+        dynamic.setAlpha(classicCategory == 0 ? 1f : 0.55f);
+        colored.setAlpha(classicCategory == 1 ? 1f : 0.55f);
+        dynamic.setOnClickListener(v -> {
+            classicCategory = 0; dynamic.setAlpha(1f); colored.setAlpha(0.55f);
+            refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview();
+        });
+        colored.setOnClickListener(v -> {
+            classicCategory = 1; colored.setAlpha(1f); dynamic.setAlpha(0.55f);
+            refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview();
+        });
+        content.addView(categories);
+
+        LinearLayout selector = new LinearLayout(this);
+        selector.setGravity(Gravity.CENTER_VERTICAL);
+        Button previous = primaryButton("‹"); previous.setTextSize(24);
+        selector.addView(previous, new LinearLayout.LayoutParams(dp(42), dp(54)));
+        classicCarouselScroll = new HorizontalScrollView(this);
+        classicCarouselScroll.setHorizontalScrollBarEnabled(false);
+        classicCarouselRow = new LinearLayout(this);
+        classicCarouselRow.setOrientation(LinearLayout.HORIZONTAL);
+        classicCarouselScroll.addView(classicCarouselRow);
+        selector.addView(classicCarouselScroll, new LinearLayout.LayoutParams(0, dp(68), 1f));
+        Button next = primaryButton("›"); next.setTextSize(24);
+        selector.addView(next, new LinearLayout.LayoutParams(dp(42), dp(54)));
+        previous.setOnClickListener(v -> changeClassicSelection(-1));
+        next.setOnClickListener(v -> changeClassicSelection(1));
+        content.addView(selector);
+        classicSelectionLabel = text("", 13, BLUE, true);
+        classicSelectionLabel.setGravity(Gravity.CENTER);
+        classicSelectionLabel.setPadding(0, dp(4), 0, dp(8));
+        content.addView(classicSelectionLabel);
+        refreshClassicCarousel();
+
+        addSection("Редактор эффекта");
+        effectSettingsCard = card();
+        content.addView(effectSettingsCard);
+        refreshClassicControls();
+
+        addSection("Мои эффекты");
+        LinearLayout saved = card();
+        JSONArray presets = loadCustomEffects();
+        int shown = 0;
+        for (int i = 0; i < presets.length(); i++) {
+            JSONObject preset = presets.optJSONObject(i);
+            if (preset == null || !preset.optBoolean("classicEditor", false)) continue;
+            final JSONObject selected = preset;
+            Button savedButton = primaryButton(preset.optString("name", "Мой эффект"));
+            saved.addView(savedButton, fullWidthParams(dp(42)));
+            savedButton.setOnClickListener(v -> applySavedCustomEffect(selected));
+            shown++;
+        }
+        if (shown == 0) saved.addView(text("Сохранённые эффекты появятся здесь.", 12, MUTED, false));
+        content.addView(saved);
+
+        EditText presetName = new EditText(this);
+        presetName.setSingleLine(true); presetName.setHint("Название своего эффекта");
+        presetName.setTextColor(TEXT); presetName.setHintTextColor(MUTED);
+        presetName.setTextSize(14); presetName.setPadding(dp(10), dp(8), dp(10), dp(8));
+        content.addView(presetName);
+        Button save = primaryButton("Сохранить настройки эффекта");
+        save.setOnClickListener(v -> {
+            String name = presetName.getText().toString().trim();
+            if (name.isEmpty()) name = "Мой эффект " + (loadCustomEffects().length() + 1);
+            saveClassicPreset(name);
+            Toast.makeText(this, "Эффект сохранён", Toast.LENGTH_SHORT).show();
+            showTab(1);
+        });
+        content.addView(save, fullWidthParams(dp(46)));
+        Button query = primaryButton("Прочитать состояние контроллера");
+        query.setOnClickListener(v -> sendStateQuery());
+        content.addView(query, fullWidthParams(dp(48)));
+    }
+
+    private int currentClassicId() {
+        return classicCategory == 0 ? classicEffectId : classicSettledId;
+    }
+
+    private String classicEffectName() {
+        if (classicCategory == 0) return "Эффект " + classicEffectId;
+        if (classicSettledId == 1) return "Постоянный цвет";
+        if (classicSettledId == 2) return "Бегущая точка";
+        return "Статический эффект " + classicSettledId;
+    }
+
+    private void changeClassicSelection(int delta) {
+        if (classicCategory == 0) classicEffectId = ((classicEffectId - 1 + delta + 100) % 100) + 1;
+        else classicSettledId = ((classicSettledId - 1 + delta + 10) % 10) + 1;
+        refreshClassicCarousel(); updateClassicPreview(); applyClassicEffect();
+    }
+
+    private void refreshClassicCarousel() {
+        if (classicCarouselRow == null) return;
+        classicCarouselRow.removeAllViews();
+        int selected = currentClassicId();
+        int count = classicCategory == 0 ? 100 : 10;
+        for (int i = 1; i <= count; i++) {
+            final int itemId = i;
+            boolean active = i == selected;
+            String label = classicCategory == 0 ? String.format(Locale.ROOT, "%02d", i)
+                    : (i == 1 ? "Цвет" : (i == 2 ? "Точка" : String.valueOf(i)));
+            TextView item = text(label, 14, active ? TEXT : MUTED, active);
+            item.setGravity(Gravity.CENTER); item.setPadding(dp(7), dp(8), dp(7), dp(8));
+            item.setBackground(rounded(active ? 0x442196F3 : ROW, 10, active ? BLUE : DIVIDER));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(66), dp(48));
+            lp.setMargins(dp(3), dp(7), dp(3), dp(7));
+            classicCarouselRow.addView(item, lp);
+            item.setOnClickListener(v -> {
+                if (classicCategory == 0) classicEffectId = itemId; else classicSettledId = itemId;
+                refreshClassicCarousel(); refreshClassicControls(); updateClassicPreview(); applyClassicEffect();
+            });
+        }
+        if (selectedEffectLabel != null) selectedEffectLabel.setText(classicEffectName());
+        if (classicSelectionLabel != null) classicSelectionLabel.setText(
+                (classicCategory == 0 ? "Обычный заводской режим · " : "Режим с цветами · ") + classicEffectName());
+        if (classicCarouselScroll != null) classicCarouselScroll.post(() -> {
+            if (classicCarouselRow != null && selected - 1 < classicCarouselRow.getChildCount()) {
+                View child = classicCarouselRow.getChildAt(selected - 1);
+                classicCarouselScroll.smoothScrollTo(Math.max(0, child.getLeft()
+                        - (classicCarouselScroll.getWidth() - child.getWidth()) / 2), 0);
+            }
+        });
+    }
+
+    private void refreshClassicControls() {
+        if (effectSettingsCard == null) return;
+        effectSettingsCard.removeAllViews();
+        effectSettingsCard.addView(text(classicEffectName(), 16, TEXT, true));
+        addParameterSlider(effectSettingsCard, "Скорость", effectSpeed, value -> effectSpeed = value, true);
+        addParameterSlider(effectSettingsCard, "Яркость цветов", effectBrightness, value -> effectBrightness = value, true);
+
+        LinearLayout colorRow = new LinearLayout(this);
+        colorRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout fg = new LinearLayout(this); fg.setOrientation(LinearLayout.VERTICAL);
+        fg.addView(text("Передний цвет", 12, MUTED, false));
+        Button fgButton = new Button(this); fgButton.setText(" ");
+        fgButton.setBackground(rounded(customPalette[0], 12, 0xFF888888));
+        fg.addView(fgButton, new LinearLayout.LayoutParams(dp(72), dp(42)));
+        fgButton.setOnClickListener(v -> showRgbColorDialog(customPalette[0], "Передний цвет", value -> {
+            customPalette[0] = value; refreshClassicControls(); updateClassicPreview();
+        }));
+        LinearLayout bg = new LinearLayout(this); bg.setOrientation(LinearLayout.VERTICAL);
+        bg.setPadding(dp(18), 0, 0, 0);
+        bg.addView(text("Фоновый цвет", 12, MUTED, false));
+        Button bgButton = new Button(this); bgButton.setText(" ");
+        bgButton.setBackground(rounded(effectBackgroundColor, 12, 0xFF888888));
+        bg.addView(bgButton, new LinearLayout.LayoutParams(dp(72), dp(42)));
+        bgButton.setOnClickListener(v -> showRgbColorDialog(effectBackgroundColor, "Фоновый цвет", value -> {
+            effectBackgroundColor = value; refreshClassicControls(); updateClassicPreview();
+        }));
+        colorRow.addView(fg); colorRow.addView(bg); effectSettingsCard.addView(colorRow);
+        addParameterSlider(effectSettingsCard, "Интенсивность переднего цвета", foregroundPercent,
+                value -> foregroundPercent = value, true);
+        addParameterSlider(effectSettingsCard, "Интенсивность фонового цвета", backgroundPercent,
+                value -> backgroundPercent = value, true);
+
+        Button direction = primaryButton("Направление: " + (effectDirection == 1 ? "Вперёд →" : "Назад ←"));
+        direction.setOnClickListener(v -> {
+            effectDirection = effectDirection == 1 ? 2 : 1;
+            direction.setText("Направление: " + (effectDirection == 1 ? "Вперёд →" : "Назад ←"));
+            updateClassicPreview(); applyClassicEffect();
+        });
+        effectSettingsCard.addView(direction, fullWidthParams(dp(44)));
+        TextView note = text(classicCategory == 0
+                ? "Рисунок обычного заводского эффекта создаёт контроллер; выбранные цвета передаются отдельной командой."
+                : "Цветовые режимы используют передний и фоновый цвета. Режим 1 — сплошной цвет.",
+                11, MUTED, false);
+        note.setPadding(0, dp(7), 0, 0); effectSettingsCard.addView(note);
+        effectStatus = text(gattConnected && writeCharacteristic != null
+                ? "Контроллер подключён." : "Предпросмотр доступен без подключения.",
+                12, gattConnected && writeCharacteristic != null ? 0xFF35C77A : 0xFFFFC078, false);
+        effectStatus.setPadding(0, dp(8), 0, 0); effectSettingsCard.addView(effectStatus);
+        Button apply = primaryButton("Применить эффект и цвета");
+        apply.setOnClickListener(v -> applyClassicEffect());
+        effectSettingsCard.addView(apply, fullWidthParams(dp(48)));
+        updateClassicPreview();
+    }
+
+    private void updateClassicPreview() {
+        if (effectPreviewView != null) effectPreviewView.setClassicScene(classicCategory,
+                currentClassicId(), new int[]{customPalette[0]}, effectBackgroundColor,
+                effectSpeed, effectDirection, effectBrightness, foregroundPercent, backgroundPercent);
+    }
+
+    private void applyClassicEffect() {
+        if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
+            setEffectStatus("Подключись к контроллеру для отправки эффекта.", true); return;
+        }
+        if (controllerProductId != 0x00AD
+                || controllerBleName.trim().toUpperCase(Locale.ROOT).startsWith("IOTBT")) {
+            setEffectStatus("Этот редактор предназначен для стандартного профиля 0x00AD. Проверь имя BLE-устройства.", true); return;
+        }
+        if (classicCategory == 0) {
+            byte[] effect = buildSymphonyEffectCommand(classicEffectId, effectSpeed, effectBrightness);
+            byte[] colors = buildSettledEffectCommand(0, customPalette[0], effectBackgroundColor,
+                    effectSpeed, effectDirection, foregroundPercent, backgroundPercent, effectBrightness);
+            pendingBleFrames.add(encodeUpperTransport(effect, 0x0B));
+            pendingBleFrames.add(encodeUpperTransport(colors, 0x0B));
+        } else {
+            byte[] settled = buildSettledEffectCommand(classicSettledId, customPalette[0],
+                    effectBackgroundColor, effectSpeed, effectDirection, foregroundPercent,
+                    backgroundPercent, effectBrightness);
+            pendingBleFrames.add(encodeUpperTransport(settled, 0x0B));
+        }
+        setEffectStatus("Отправляю " + classicEffectName() + " с выбранными цветами…", false);
+        drainBleCommandQueue();
+    }
+
+    private byte[] buildSettledEffectCommand(int mode, int foregroundColor, int backgroundColor,
+            int speed, int direction, int foregroundIntensity, int backgroundIntensity, int brightness) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0x41); out.write(Math.max(0, Math.min(10, mode)));
+        int fg = scaleRgbColor(foregroundColor,
+                Math.max(1, foregroundIntensity) * Math.max(1, brightness) / 10000f);
+        int bg = mode == 1 ? Color.BLACK : scaleRgbColor(backgroundColor,
+                Math.max(1, backgroundIntensity) * Math.max(1, brightness) / 10000f);
+        out.write(Color.red(fg)); out.write(Color.green(fg)); out.write(Color.blue(fg));
+        out.write(Color.red(bg)); out.write(Color.green(bg)); out.write(Color.blue(bg));
+        out.write(Math.max(0, Math.min(100, speed))); out.write(direction == 2 ? 1 : 0);
+        out.write(0x00); out.write(0xF0);
+        byte[] raw = out.toByteArray(); int checksum = 0;
+        for (byte value : raw) checksum = (checksum + (value & 0xFF)) & 0xFF;
+        out.write(checksum); return out.toByteArray();
+    }
+
+    private int scaleRgbColor(int color, float factor) {
+        float safe = Math.max(0f, Math.min(1f, factor));
+        return Color.rgb(Math.round(Color.red(color) * safe),
+                Math.round(Color.green(color) * safe), Math.round(Color.blue(color) * safe));
+    }
+
+    private void saveClassicPreset(String name) {
+        try {
+            JSONArray all = loadCustomEffects(); JSONObject preset = new JSONObject();
+            preset.put("name", name); preset.put("classicEditor", true);
+            preset.put("classicCategory", classicCategory); preset.put("classicEffectId", classicEffectId);
+            preset.put("classicSettledId", classicSettledId); preset.put("speed", effectSpeed);
+            preset.put("brightness", effectBrightness); preset.put("foregroundPercent", foregroundPercent);
+            preset.put("backgroundPercent", backgroundPercent); preset.put("background", effectBackgroundColor);
+            preset.put("direction", effectDirection);
+            JSONArray colors = new JSONArray(); colors.put(customPalette[0]); preset.put("colors", colors);
+            all.put(preset);
+            getSharedPreferences("zengge_effects", MODE_PRIVATE).edit().putString("presets", all.toString()).apply();
+        } catch (Exception e) { setEffectStatus("Не удалось сохранить эффект: " + e.getMessage(), true); }
+    }
+
     private void showDiyPage() {
+        if (usesClassicModeLibrary()) {
+            showClassicDiyPage();
+            return;
+        }
         addSection("Предпросмотр эффекта");
         LinearLayout previewCard = card();
         selectedEffectLabel = text("Выбери режим", 15, TEXT, true);
@@ -665,11 +950,15 @@ public class MainActivity extends Activity {
                 int safe = Math.max(1, progress);
                 value.setText(safe + "%");
                 if (callback != null) callback.onValue(safe);
-                updateEffectPreview();
+                if (selectedTab == 1 && usesClassicModeLibrary()) updateClassicPreview();
+                else updateEffectPreview();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
-                if (sendOnRelease && selectedTab == 1 && gattConnected) applySelectedEffect();
+                if (sendOnRelease && selectedTab == 1 && gattConnected) {
+                    if (usesClassicModeLibrary()) applyClassicEffect();
+                    else applySelectedEffect();
+                }
             }
         });
         parent.addView(seek);
@@ -1030,6 +1319,11 @@ public class MainActivity extends Activity {
         private int foregroundPercent = 100;
         private int backgroundPercent = 100;
         private int direction = 0;
+        private boolean classicPreview = false;
+        private int classicCategory = 0;
+        private int classicMode = 1;
+        private int classicForegroundPercent = 100;
+        private int classicBackgroundPercent = 100;
         private long startedAt = SystemClock.uptimeMillis();
 
         EffectPreviewView(Context context) {
@@ -1040,6 +1334,7 @@ public class MainActivity extends Activity {
         void setScene(int model, int[] colors, int background,
                       int foregroundPercent, int backgroundPercent, int speed,
                       int density, int direction, int brightness) {
+            classicPreview = false;
             if (this.model != model) startedAt = SystemClock.uptimeMillis();
             this.model = model;
             this.palette = colors == null || colors.length == 0
@@ -1055,6 +1350,23 @@ public class MainActivity extends Activity {
             invalidate();
         }
 
+        void setClassicScene(int category, int mode, int[] colors, int background,
+                             int speed, int direction, int brightness,
+                             int foregroundPercent, int backgroundPercent) {
+            classicPreview = true;
+            classicCategory = category;
+            classicMode = Math.max(1, mode);
+            palette = colors == null || colors.length == 0 ? new int[]{Color.WHITE} : colors.clone();
+            backgroundColor = background;
+            this.speed = Math.max(1, Math.min(100, speed));
+            this.direction = direction;
+            this.brightness = Math.max(1, Math.min(100, brightness));
+            classicForegroundPercent = Math.max(1, Math.min(100, foregroundPercent));
+            classicBackgroundPercent = Math.max(1, Math.min(100, backgroundPercent));
+            startedAt = SystemClock.uptimeMillis();
+            invalidate();
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float width = getWidth();
@@ -1063,12 +1375,17 @@ public class MainActivity extends Activity {
             if (width <= 0 || height <= 0) return;
 
             float displayDensity = getResources().getDisplayMetrics().density;
+            float time = (SystemClock.uptimeMillis() - startedAt) / 1000f;
+            if (classicPreview) {
+                drawClassicString(canvas, width, height, time, displayDensity);
+                postInvalidateDelayed(75);
+                return;
+            }
             float margin = 12f * displayDensity;
             float gap = 4f * displayDensity;
             float ledWidth = (width - margin * 2f - gap * 15f) / 16f;
             float ledHeight = Math.min(25f * displayDensity, height - 20f * displayDensity);
             float top = (height - ledHeight) / 2f;
-            float time = (SystemClock.uptimeMillis() - startedAt) / 1000f;
             float rate = 0.25f + speed / 36f;
             float densityFactor = 0.35f + this.density / 100f;
             int[] frame = new int[16];
@@ -1213,6 +1530,83 @@ public class MainActivity extends Activity {
                         4f * displayDensity, 4f * displayDensity, paint);
             }
             postInvalidateDelayed(Math.max(45, 170 - speed));
+        }
+
+
+        private void drawClassicString(Canvas canvas, float width, float height,
+                                       float time, float densityScale) {
+            int foreground = scaleBrightness(palette[0],
+                    brightness / 100f * classicForegroundPercent / 100f);
+            int background = scaleBrightness(backgroundColor,
+                    brightness / 100f * classicBackgroundPercent / 100f);
+            int count = 18;
+            float margin = 18f * densityScale;
+            float usable = Math.max(1f, width - margin * 2f);
+            float centerY = height * 0.58f;
+            float amplitude = Math.min(height * 0.18f, 9f * densityScale);
+            float radius = Math.max(4f * densityScale,
+                    Math.min(7f * densityScale, usable / (count * 2.8f)));
+            float[] xs = new float[count];
+            float[] ys = new float[count];
+            for (int i = 0; i < count; i++) {
+                xs[i] = margin + usable * i / (count - 1f);
+                ys[i] = centerY + (float)Math.sin(i * 0.42f) * amplitude;
+            }
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2f * densityScale);
+            paint.setColor(0xFF657080);
+            for (int i = 0; i < count - 1; i++) {
+                canvas.drawLine(xs[i], ys[i], xs[i + 1], ys[i + 1], paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+
+            int moving = positiveMod((int)(time * (0.8f + speed / 13f)), count);
+            if (direction == 2) moving = count - 1 - moving;
+
+            for (int i = 0; i < count; i++) {
+                int bulb = background;
+                if (classicCategory == 1 && classicMode == 1) {
+                    bulb = foreground;
+                } else if (classicCategory == 1 && classicMode == 2) {
+                    float d = Math.abs(i - moving);
+                    bulb = d < 1.2f ? foreground : background;
+                } else if (classicCategory == 1) {
+                    // The firmware owns the animation for modes 3–10; display the
+                    // two actual editable colour layers without inventing motion.
+                    bulb = ((i + classicMode) % 4 == 0 || (i + classicMode) % 4 == 1)
+                            ? foreground : background;
+                } else {
+                    // Numbered factory effects are firmware-defined. Show their
+                    // selected colour pair and let the controller render the pattern.
+                    int stride = 2 + (classicMode % 5);
+                    bulb = (i % stride == classicMode % stride) ? foreground : background;
+                }
+
+                paint.setColor(withAlpha(bulb, 55));
+                canvas.drawCircle(xs[i], ys[i], radius * 2.3f, paint);
+                paint.setColor(0xFFB7C0CE);
+                canvas.drawRoundRect(xs[i] - radius * 0.48f, ys[i] - radius * 1.55f,
+                        xs[i] + radius * 0.48f, ys[i] - radius * 0.25f,
+                        radius * 0.35f, radius * 0.35f, paint);
+                paint.setColor(bulb);
+                canvas.drawOval(xs[i] - radius, ys[i] - radius,
+                        xs[i] + radius, ys[i] + radius * 1.25f, paint);
+                paint.setColor(0x88FFFFFF);
+                canvas.drawCircle(xs[i] - radius * 0.28f, ys[i] - radius * 0.25f,
+                        Math.max(1f, radius * 0.22f), paint);
+            }
+            paint.setTextSize(10f * densityScale);
+            paint.setColor(0xFFB4B4BC);
+            String caption = classicCategory == 0
+                    ? "ЗАВОДСКОЙ ЭФФЕКТ " + classicMode
+                    : "ЦВЕТОВОЙ РЕЖИМ " + classicMode;
+            canvas.drawText(caption, margin, 13f * densityScale, paint);
+        }
+
+        private int withAlpha(int color, int alpha) {
+            return Color.argb(Math.max(0, Math.min(255, alpha)),
+                    Color.red(color), Color.green(color), Color.blue(color));
         }
 
         private int paletteAt(int index) {
@@ -1395,6 +1789,20 @@ public class MainActivity extends Activity {
 
     private void applySavedCustomEffect(JSONObject preset) {
         try {
+            if (preset.optBoolean("classicEditor", false)) {
+                classicCategory = Math.max(0, Math.min(1, preset.optInt("classicCategory", 0)));
+                classicEffectId = Math.max(1, Math.min(100, preset.optInt("classicEffectId", 1)));
+                classicSettledId = Math.max(1, Math.min(10, preset.optInt("classicSettledId", 1)));
+                effectSpeed = Math.max(1, Math.min(100, preset.optInt("speed", 50)));
+                effectBrightness = Math.max(1, Math.min(100, preset.optInt("brightness", 80)));
+                foregroundPercent = Math.max(1, Math.min(100, preset.optInt("foregroundPercent", 100)));
+                backgroundPercent = Math.max(1, Math.min(100, preset.optInt("backgroundPercent", 100)));
+                effectBackgroundColor = preset.optInt("background", Color.BLACK);
+                effectDirection = Math.max(1, Math.min(2, preset.optInt("direction", 1)));
+                JSONArray colors = preset.optJSONArray("colors");
+                customPalette = new int[]{colors == null ? Color.WHITE : colors.optInt(0, Color.WHITE)};
+                showTab(1); applyClassicEffect(); return;
+            }
             int storedModel = preset.optInt("model", 1);
             selectedEffectId = isSupportedEffect(storedModel) ? storedModel : 1;
             effectSpeed = Math.max(1, Math.min(100, preset.optInt("speed", 50)));
@@ -1506,6 +1914,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void captureControllerBleName(BluetoothDevice device) {
+        if (device == null) return;
+        try {
+            String name = device.getName();
+            if (name != null && !name.trim().isEmpty()) controllerBleName = name.trim();
+        } catch (SecurityException ignored) { }
+    }
+
     private void connectToTarget() {
         if (targetDevice == null) {
             setConnectionStatus("Контроллер не выбран", "Сначала найди устройство 3F54.", false);
@@ -1519,6 +1935,7 @@ public class MainActivity extends Activity {
             return;
         }
 
+        captureControllerBleName(targetDevice);
         stopBleScan();
         closeGattQuietly();
         connecting = true;
@@ -2024,14 +2441,17 @@ public class MainActivity extends Activity {
                 + "  •  " + address + "  •  RSSI " + result.getRssi() + " dBm";
         String finalAddress = address;
         String finalLabel = label;
+        String detectedName = name;
         runOnUiThread(() -> {
             foundDevices.put(finalAddress, finalLabel);
             if (isTarget) {
+                controllerBleName = detectedName == null ? "" : detectedName.trim();
                 targetFound = true;
                 targetDevice = result.getDevice();
                 stopBleScan();
                 setConnectionStatus("Контроллер найден", "Обнаружен 3F54. Нажми «Подключиться».", true);
                 updateDeviceButton();
+                if (selectedTab == 1) showTab(1);
             } else if (scanning && !targetFound) {
                 setConnectionStatus("Идёт поиск… найдено: " + foundDevices.size(),
                         "Проверяю адрес контроллера 08:65:F0:BE:3F:54.", false);
