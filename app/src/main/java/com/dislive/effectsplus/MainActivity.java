@@ -38,13 +38,16 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.LinkedHashMap;
@@ -98,17 +101,23 @@ public class MainActivity extends Activity {
     private boolean commandWritePending = false;
     private byte[] activeWriteFrame;
     private int transportSequence = 1;
+    private static final int MAX_EFFECT_COLORS = 16;
+    private static final int DEFAULT_EFFECT_DENSITY = 25;
     private int selectedEffectId = 1;
     private int effectSpeed = 50;
     private int effectBrightness = 80;
-    private int effectDensity = 25;
-    private int effectDirection = 1;
-    private int[] customPalette = {0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF, 0xFF0000FF, 0xFFFF00FF};
+    private int foregroundPercent = 100;
+    private int backgroundPercent = 100;
+    private int effectDirection = 0; // 0 = right, 1 = left in the editor.
+    private boolean effectSectionEnabled = true;
+    private int effectBackgroundColor = Color.BLACK;
+    private int[] customPalette = {Color.WHITE};
     private final List<Button> paletteButtons = new ArrayList<>();
     private TextView effectStatus;
     private TextView effectIdLabel;
     private TextView selectedEffectLabel;
     private LinearLayout effectSettingsCard;
+    private LinearLayout paletteEditorContainer;
     private EffectPreviewView effectPreviewView;
 
     private LinearLayout content;
@@ -347,17 +356,19 @@ public class MainActivity extends Activity {
     }
 
     private void showColorPage() {
+        selectedEffectId = 101;
         addSection("Цвет ленты");
         LinearLayout panel = card();
         panel.addView(text("Предпросмотр цвета", 15, TEXT, true));
         effectPreviewView = new EffectPreviewView(this);
-        effectPreviewView.setScene(102, new int[]{customPalette[0]}, effectSpeed, effectBrightness, 25, 1);
+        effectPreviewView.setScene(101, new int[]{customPalette[0]}, Color.BLACK,
+                100, 100, effectSpeed, 0, false, effectBrightness);
         panel.addView(effectPreviewView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(104)));
         Button choose = primaryButton("Выбрать RGB-цвет");
         choose.setOnClickListener(v -> showColorPickerDialog(0, () ->
-                effectPreviewView.setScene(102, new int[]{customPalette[0]},
-                        effectSpeed, effectBrightness, 25, 1)));
+                effectPreviewView.setScene(101, new int[]{customPalette[0]},
+                        Color.BLACK, 100, 100, effectSpeed, 0, false, effectBrightness)));
         panel.addView(choose, fullWidthParams(dp(46)));
         addParameterSlider(panel, "Яркость", effectBrightness, value -> effectBrightness = value, false);
         effectStatus = text(gattConnected ? "Контроллер подключён." : "Сначала подключись к контроллеру.",
@@ -365,7 +376,7 @@ public class MainActivity extends Activity {
         panel.addView(effectStatus);
         Button apply = primaryButton("Применить цвет к ленте");
         apply.setOnClickListener(v -> {
-            selectedEffectId = 102;
+            selectedEffectId = 101;
             applySelectedEffectWithPalette(new int[]{customPalette[0]});
         });
         panel.addView(apply, fullWidthParams(dp(48)));
@@ -388,7 +399,7 @@ public class MainActivity extends Activity {
                 row.addView(swatch, lp);
                 swatch.setOnClickListener(v -> {
                     customPalette[0] = color;
-                    effectPreviewView.setScene(102, new int[]{color}, effectSpeed, effectBrightness, 25, 1);
+                    effectPreviewView.setScene(101, new int[]{color}, Color.BLACK, 100, 100, effectSpeed, 0, false, effectBrightness);
                 });
             }
             quick.addView(row);
@@ -398,89 +409,55 @@ public class MainActivity extends Activity {
     }
 
     private void showDiyPage() {
-        addSection("Предпросмотр эффекта");
+        addSection("Предпросмотр · 16 сегментов");
         LinearLayout previewCard = card();
         selectedEffectLabel = text("Выбери режим", 15, TEXT, true);
         previewCard.addView(selectedEffectLabel);
         effectPreviewView = new EffectPreviewView(this);
         previewCard.addView(effectPreviewView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(104)));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(88)));
         content.addView(previewCard);
 
-        addSection("Анимации Symphony · контроллер 3F54");
-        TextView intro = text(
-                "Для твоей модели 0x00AD используется команда E1 01 с типом анимации, настройками и палитрой цветов. Выбери один из режимов.",
-                12, MUTED, false);
-        intro.setPadding(dp(2), 0, dp(2), dp(12));
-        content.addView(intro);
+        addSection("Выбери режим");
+        LinearLayout modes = card();
+        for (EffectSpec spec : effectSpecs()) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(dp(8), dp(10), dp(8), dp(10));
+            item.addView(text(spec.name, 15, TEXT, true));
+            item.addView(text("Symphony · модель " + spec.model, 11, MUTED, false));
+            item.setOnClickListener(v -> selectEffect(spec.model, true));
+            modes.addView(item);
+            addDivider(modes);
+        }
+        content.addView(modes);
 
+        addSection("Настройки выбранного эффекта");
         effectSettingsCard = card();
         content.addView(effectSettingsCard);
         refreshEffectControls();
 
-        String[] names = {
-                "Волна", "Метеор", "Стример", "Строительные блоки",
-                "Проточная вода", "Гнаться", "Скачки", "Цикл",
-                "Дышать", "Прыжок", "Строб", "Звёзды мерцают",
-                "Звёзды подмигивают", "Предупреждение", "Столкновение",
-                "Фейерверк", "Комета", "Градиентный метеор", "Вулкан",
-                "Сверхсветовая", "Радужный мост", "Градиент наложения",
-                "Статический градиент"
-        };
-        int[] models = {
-                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-                13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 101
-        };
-
-        addSection("Палитра своего эффекта");
+        addSection("Цвета переднего плана");
         LinearLayout paletteCard = card();
-        paletteButtons.clear();
-        LinearLayout paletteRow = new LinearLayout(this);
-        paletteRow.setGravity(Gravity.CENTER);
-        for (int i = 0; i < customPalette.length; i++) {
-            final int slot = i;
-            Button colorButton = new Button(this);
-            colorButton.setText(String.valueOf(i + 1));
-            colorButton.setTextColor(Color.WHITE);
-            colorButton.setAllCaps(false);
-            colorButton.setBackground(rounded(customPalette[i], 10, 0xFF777780));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1f);
-            lp.setMargins(dp(3), dp(4), dp(3), dp(4));
-            paletteRow.addView(colorButton, lp);
-            paletteButtons.add(colorButton);
-            colorButton.setOnClickListener(v -> showColorPickerDialog(slot, () -> {
-                colorButton.setBackground(rounded(customPalette[slot], 10, 0xFF777780));
-            }));
-        }
-        paletteCard.addView(paletteRow);
-        TextView paletteHint = text("Нажми на любой из шести цветов, чтобы изменить его.", 12, MUTED, false);
+        paletteEditorContainer = new LinearLayout(this);
+        paletteEditorContainer.setOrientation(LinearLayout.VERTICAL);
+        paletteCard.addView(paletteEditorContainer);
+        TextView paletteHint = text(
+                "Нажми на цвет, чтобы заменить его. Удерживай цвет, чтобы удалить. Кнопка «+» добавляет цвет.",
+                12, MUTED, false);
+        paletteHint.setPadding(0, dp(6), 0, 0);
         paletteCard.addView(paletteHint);
-        EditText presetName = new EditText(this);
-        presetName.setSingleLine(true);
-        presetName.setHint("Название своего эффекта");
-        presetName.setTextColor(TEXT);
-        presetName.setHintTextColor(MUTED);
-        presetName.setTextSize(14);
-        presetName.setPadding(dp(10), dp(8), dp(10), dp(8));
-        paletteCard.addView(presetName);
-        Button applyPalette = primaryButton("Применить палитру к выбранному режиму");
-        applyPalette.setOnClickListener(v -> applySelectedEffectWithPalette(customPalette));
-        paletteCard.addView(applyPalette, fullWidthParams(dp(46)));
-        Button savePreset = primaryButton("Сохранить свой эффект");
-        savePreset.setOnClickListener(v -> {
-            String name = presetName.getText().toString().trim();
-            if (name.isEmpty()) name = "Мой эффект " + (loadCustomEffects().length() + 1);
-            saveCustomEffect(name, selectedEffectId, customPalette, effectSpeed, effectBrightness, effectDensity, effectDirection);
-            showTab(1);
-        });
-        paletteCard.addView(savePreset, fullWidthParams(dp(46)));
+        Button applyChanges = primaryButton("Применить изменения на ленту");
+        applyChanges.setOnClickListener(v -> applySelectedEffect());
+        paletteCard.addView(applyChanges, fullWidthParams(dp(46)));
         content.addView(paletteCard);
+        refreshPaletteEditor();
 
         addSection("Мои эффекты");
         LinearLayout saved = card();
         JSONArray savedEffects = loadCustomEffects();
         if (savedEffects.length() == 0) {
-            saved.addView(text("Здесь появятся сохранённые палитры и настройки.", 12, MUTED, false));
+            saved.addView(text("Здесь появятся сохранённые режимы, цвета и настройки.", 12, MUTED, false));
         } else {
             for (int i = 0; i < savedEffects.length(); i++) {
                 JSONObject preset = savedEffects.optJSONObject(i);
@@ -493,238 +470,387 @@ public class MainActivity extends Activity {
         }
         content.addView(saved);
 
-        addSection("Выбери режим");
-        LinearLayout list = card();
-        for (int i = 0; i < names.length; i++) {
-            final int model = models[i];
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setPadding(dp(8), dp(11), dp(8), dp(11));
-            item.addView(text(names[i], 15, TEXT, true));
-            item.addView(text("Symphony model " + model, 11, MUTED, false));
-            item.setOnClickListener(v -> {
-                if (selectedEffectId != model) {
-                    selectedEffectId = model;
-                    EffectSpec spec = effectSpec(model);
-                    effectSpeed = spec.defaultSpeed; effectBrightness = 80;
-                    effectDensity = spec.defaultDensity; effectDirection = 1;
-                }
-                refreshEffectControls();
-                updateEffectPreview();
-                for (int j = 0; j < list.getChildCount(); j++) {
-                    View child = list.getChildAt(j);
-                    if (child instanceof LinearLayout) {
-                        child.setBackgroundColor(child == item ? 0x332196F3 : Color.TRANSPARENT);
-                    }
-                }
-                applySelectedEffect();
-            });
-            list.addView(item);
-            if (i < names.length - 1) addDivider(list);
-        }
-        content.addView(list);
+        EditText presetName = new EditText(this);
+        presetName.setSingleLine(true);
+        presetName.setHint("Название своего эффекта");
+        presetName.setTextColor(TEXT);
+        presetName.setHintTextColor(MUTED);
+        presetName.setTextSize(14);
+        presetName.setPadding(dp(10), dp(8), dp(10), dp(8));
+        content.addView(presetName);
 
-        addSection("Дополнительные модели · экспериментальные");
-        LinearLayout advanced = card();
-        advanced.addView(text("Новые модели встречаются в семействе Symphony, но их наличие в твоей прошивке не подтверждено.",12,0xFFFFC078,false));
-        for (EffectSpec spec : effectSpecs()) if (spec.experimental) addEffectRow(advanced, spec);
-        content.addView(advanced);
+        Button savePreset = primaryButton("Сохранить текущий эффект");
+        savePreset.setOnClickListener(v -> {
+            String name = presetName.getText().toString().trim();
+            if (name.isEmpty()) name = "Мой эффект " + (loadCustomEffects().length() + 1);
+            saveCustomEffect(name, selectedEffectId, customPalette, effectSpeed,
+                    effectBackgroundColor, effectSectionEnabled, effectDirection);
+            showTab(1);
+        });
+        content.addView(savePreset, fullWidthParams(dp(46)));
 
         Button query = primaryButton("Прочитать состояние контроллера");
         query.setOnClickListener(v -> sendStateQuery());
         content.addView(query, fullWidthParams(dp(48)));
-
-        TextView note = text(
-                "Для этой модели отправляется E1 01, а не 0x42. Команда содержит палитру из шести цветов, направление вправо и стандартную плотность анимации.",
-                12, MUTED, false);
-        note.setPadding(dp(2), dp(12), dp(2), dp(4));
-        content.addView(note);
     }
 
     private static final class EffectSpec {
-        final int model; final String name; final boolean experimental;
-        final boolean speed, brightness, direction, density; final int expand, defaultSpeed, defaultDensity;
-        EffectSpec(int m,String n,boolean x,boolean s,boolean b,boolean d,boolean den,int e,int sp,int den0){
-            model=m;name=n;experimental=x;speed=s;brightness=b;direction=d;density=den;expand=e;defaultSpeed=sp;defaultDensity=den0;
+        final int model;
+        final String name;
+        final boolean showForeground;
+        final boolean showBackground;
+        final boolean showDirection;
+        final boolean showSection;
+        final int modelExpand;
+
+        EffectSpec(int model, String name, boolean showForeground, boolean showBackground,
+                   boolean showDirection, boolean showSection, int modelExpand) {
+            this.model = model;
+            this.name = name;
+            this.showForeground = showForeground;
+            this.showBackground = showBackground;
+            this.showDirection = showDirection;
+            this.showSection = showSection;
+            this.modelExpand = modelExpand;
         }
-    }
-    private EffectSpec[] effectSpecs() {
-        return new EffectSpec[]{
-            new EffectSpec(1,"Волна",false,true,true,true,true,0,50,25),
-            new EffectSpec(2,"Метеор",false,true,true,true,true,0,50,25),
-            new EffectSpec(3,"Стример",false,true,true,true,true,0,50,25),
-            new EffectSpec(4,"Строительные блоки",false,true,true,false,true,0,50,25),
-            new EffectSpec(5,"Проточная вода",false,true,true,true,true,0,50,25),
-            new EffectSpec(6,"Гнаться",false,true,true,true,true,0,50,25),
-            new EffectSpec(7,"Скачки",false,true,true,true,true,0,50,25),
-            new EffectSpec(8,"Цикл",false,true,true,false,true,0,50,25),
-            new EffectSpec(9,"Дышать",false,true,true,false,false,0,50,25),
-            new EffectSpec(10,"Прыжок",false,true,true,true,false,0,50,25),
-            new EffectSpec(11,"Строб",false,true,true,false,true,1,50,25),
-            new EffectSpec(12,"Звёзды мерцают",false,true,true,false,true,1,50,25),
-            new EffectSpec(13,"Звёзды подмигивают",false,true,true,false,true,1,50,25),
-            new EffectSpec(14,"Предупреждение",false,true,true,false,false,0,50,25),
-            new EffectSpec(15,"Столкновение",false,true,true,false,false,0,50,25),
-            new EffectSpec(16,"Фейерверк",false,true,true,false,true,0,50,25),
-            new EffectSpec(17,"Комета",false,true,true,true,false,0,50,25),
-            new EffectSpec(18,"Градиентный метеор",false,true,true,true,true,0,50,25),
-            new EffectSpec(19,"Вулкан",false,true,true,false,true,0,50,25),
-            new EffectSpec(20,"Сверхсветовая",false,true,true,true,false,0,50,25),
-            new EffectSpec(21,"Радужный мост",false,true,true,true,true,0,50,25),
-            new EffectSpec(22,"Градиент наложения",false,true,true,false,true,0,50,25),
-            new EffectSpec(101,"Статический градиент",false,false,true,false,false,0,50,25),
-            new EffectSpec(102,"Статическая заливка",false,false,true,false,false,0,50,25),
-            new EffectSpec(23,"Сияние молнии I",true,true,true,false,true,0,50,40),
-            new EffectSpec(24,"Сияние молнии II",true,true,true,false,true,0,50,40),
-            new EffectSpec(48,"Погоня мерцания / Спираль",true,true,true,true,true,0,50,40),
-            new EffectSpec(49,"Тающий след / Двойная спираль",true,true,true,true,true,0,50,40),
-            new EffectSpec(50,"Погоня молнии",true,true,true,true,true,0,50,40),
-            new EffectSpec(60,"Тающие мерцания",true,true,true,false,true,0,50,40),
-            new EffectSpec(61,"Мерцание звёзд",true,true,true,false,true,0,50,40),
-            new EffectSpec(62,"Тающая молния",true,true,true,false,true,0,50,40),
-            new EffectSpec(63,"Сияние молнии",true,true,true,false,true,0,50,40),
-            new EffectSpec(64,"Молния",true,true,true,false,true,0,50,40),
-            new EffectSpec(65,"Таяние",true,true,true,false,true,0,50,40),
-            new EffectSpec(66,"Звёздное мерцание",true,true,true,false,true,0,50,40),
-            new EffectSpec(67,"Искры",true,true,true,false,true,0,50,40),
-            new EffectSpec(68,"Галактика",true,true,true,false,true,0,50,40),
-            new EffectSpec(69,"Чередующееся дыхание",true,true,true,false,false,0,50,40),
-            new EffectSpec(71,"Мерцание фона",true,true,true,false,true,0,50,40),
-            new EffectSpec(72,"Сверкающая дорожка",true,true,true,true,true,0,50,40),
-            new EffectSpec(73,"Периодические метеоры",true,true,true,true,true,0,50,40),
-            new EffectSpec(74,"Нарастающее свечение",true,true,true,false,true,0,50,40),
-            new EffectSpec(75,"Асинхронное дыхание",true,true,true,false,false,0,50,40),
-            new EffectSpec(76,"Асинхронный градиент",true,true,true,false,true,0,50,40),
-            new EffectSpec(77,"Синхронный градиент",true,true,true,false,true,0,50,40)
-        };
-    }
-    private EffectSpec effectSpec(int id){for(EffectSpec e:effectSpecs())if(e.model==id)return e;return new EffectSpec(id,"Режим "+id,true,true,true,false,false,0,50,40);}
-    private void refreshEffectControls(){
-        if(effectSettingsCard==null)return; effectSettingsCard.removeAllViews(); EffectSpec spec=effectSpec(selectedEffectId);
-        if(selectedEffectLabel!=null)selectedEffectLabel.setText(spec.name);
-        effectSettingsCard.addView(text(spec.name,15,TEXT,true));
-        if(spec.speed)addParameterSlider(effectSettingsCard,"Скорость",effectSpeed,v->effectSpeed=v,true);
-        if(spec.brightness)addParameterSlider(effectSettingsCard,"Яркость",effectBrightness,v->effectBrightness=v,true);
-        if(spec.direction){
-            Button dir=primaryButton("Направление: "+(effectDirection==1?"вправо →":"← влево"));
-            dir.setOnClickListener(v->{effectDirection=effectDirection==1?0:1;dir.setText("Направление: "+(effectDirection==1?"вправо →":"← влево"));updateEffectPreview();applySelectedEffect();});
-            effectSettingsCard.addView(dir,fullWidthParams(dp(44)));
-        }
-        if(spec.density)addParameterSlider(effectSettingsCard,"Плотность",effectDensity,v->effectDensity=v,true);
-        effectStatus=text(gattConnected?"Контроллер подключён.":"Предпросмотр доступен без подключения.",12,gattConnected?0xFF35C77A:0xFFFFC078,false);
-        effectSettingsCard.addView(effectStatus); updateEffectPreview();
-    }
-    private interface IntValueCallback {void onValue(int value);}
-    private void addParameterSlider(LinearLayout parent,String name,int initial,IntValueCallback callback,boolean sendOnRelease){
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label=text(name,14,TEXT,false),value=text(initial+"%",13,MUTED,true);
-        row.addView(label,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1f));row.addView(value);parent.addView(row);
-        SeekBar seek=new SeekBar(this);seek.setMax(100);seek.setProgress(Math.max(1,Math.min(100,initial)));
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            @Override public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){int v=Math.max(1,progress);value.setText(v+"%");if(callback!=null)callback.onValue(v);updateEffectPreview();}
-            @Override public void onStartTrackingTouch(SeekBar bar){}
-            @Override public void onStopTrackingTouch(SeekBar bar){if(sendOnRelease&&selectedTab==1&&gattConnected)applySelectedEffect();}
-        }); parent.addView(seek);
-    }
-    private void updateEffectPreview(){if(effectPreviewView!=null)effectPreviewView.setScene(selectedEffectId,customPalette,effectSpeed,effectBrightness,effectDensity,effectDirection);}
-    private void addEffectRow(LinearLayout list,EffectSpec spec){
-        LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(8),dp(10),dp(8),dp(10));
-        item.addView(text(spec.name,15,TEXT,true));item.addView(text("Модель "+spec.model+(spec.experimental?" · экспериментально":""),11,spec.experimental?0xFFFFC078:MUTED,false));
-        item.setOnClickListener(v->{if(selectedEffectId!=spec.model){selectedEffectId=spec.model;effectSpeed=spec.defaultSpeed;effectBrightness=80;effectDensity=spec.defaultDensity;effectDirection=1;}refreshEffectControls();updateEffectPreview();applySelectedEffect();});
-        list.addView(item);addDivider(list);
     }
 
-    private void addEffectSlider(LinearLayout parent, String labelText, int initial, boolean speed) {
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+    private EffectSpec[] effectSpecs() {
+        return new EffectSpec[] {
+                new EffectSpec(1, "Волна", false, true, true, false, 0),
+                new EffectSpec(2, "Метеор", false, true, true, false, 0),
+                new EffectSpec(3, "Стример", false, true, true, false, 0),
+                new EffectSpec(4, "Строительные блоки", false, true, false, false, 0),
+                new EffectSpec(5, "Проточная вода", false, true, false, false, 0),
+                new EffectSpec(6, "Гнаться", false, true, true, false, 0),
+                new EffectSpec(7, "Скачки", true, true, false, true, 0),
+                new EffectSpec(8, "Цикл", true, false, false, true, 0),
+                new EffectSpec(9, "Дышать", true, false, false, true, 0),
+                new EffectSpec(10, "Прыжок", true, false, false, true, 0),
+                new EffectSpec(11, "Строб", true, false, false, true, 1),
+                new EffectSpec(12, "Звёзды мерцают", true, false, false, true, 1),
+                new EffectSpec(13, "Звёзды подмигивают", true, false, false, true, 1),
+                new EffectSpec(14, "Предупреждение", true, true, false, true, 0),
+                new EffectSpec(15, "Столкновение", true, false, false, true, 0),
+                new EffectSpec(16, "Фейерверк", true, false, false, true, 0),
+                new EffectSpec(17, "Комета", false, true, true, false, 0),
+                new EffectSpec(18, "Градиентный метеор", false, true, true, false, 0),
+                new EffectSpec(19, "Вулкан", false, true, true, false, 0),
+                new EffectSpec(20, "Сверхсветовая", true, false, true, true, 0),
+                new EffectSpec(21, "Радужный мост", true, false, true, true, 0),
+                new EffectSpec(22, "Градиент наложения", true, false, true, true, 0),
+                new EffectSpec(101, "Статический градиент", true, false, false, false, 0)
+        };
+    }
+
+    private EffectSpec effectSpec(int id) {
+        for (EffectSpec spec : effectSpecs()) {
+            if (spec.model == id) return spec;
+        }
+        return effectSpecs()[0];
+    }
+
+    private boolean isSupportedEffect(int id) {
+        for (EffectSpec spec : effectSpecs()) {
+            if (spec.model == id) return true;
+        }
+        return false;
+    }
+
+    private void selectEffect(int model, boolean send) {
+        if (!isSupportedEffect(model)) {
+            setEffectStatus("Этот режим не входит в список ZENGGE 1.5.7 и не будет отправлен.", true);
+            return;
+        }
+        if (selectedEffectId != model) {
+            selectedEffectId = model;
+            effectSpeed = 50;
+            effectDirection = 0;
+            effectSectionEnabled = true;
+        }
+        refreshEffectControls();
+        refreshPaletteEditor();
+        updateEffectPreview();
+        if (send) applySelectedEffect();
+    }
+
+    private void refreshEffectControls() {
+        if (effectSettingsCard == null) return;
+        effectSettingsCard.removeAllViews();
+        EffectSpec spec = effectSpec(selectedEffectId);
+        if (selectedEffectLabel != null) selectedEffectLabel.setText(spec.name);
+
+        effectSettingsCard.addView(text(spec.name, 15, TEXT, true));
+        addParameterSlider(effectSettingsCard, "Скорость", effectSpeed,
+                value -> effectSpeed = value, true);
+
+        if (spec.showBackground) {
+            LinearLayout backgroundRow = new LinearLayout(this);
+            backgroundRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = text("Цвет фона", 14, TEXT, false);
+            backgroundRow.addView(label, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            Button colour = new Button(this);
+            colour.setText(" ");
+            colour.setBackground(rounded(effectBackgroundColor, 14, 0xFF888888));
+            colour.setMinimumWidth(dp(56));
+            colour.setMinimumHeight(dp(38));
+            colour.setOnClickListener(v -> showRgbColorDialog(effectBackgroundColor, "Цвет фона", value -> {
+                effectBackgroundColor = value;
+                colour.setBackground(rounded(value, 14, 0xFF888888));
+                updateEffectPreview();
+            }));
+            backgroundRow.addView(colour);
+            effectSettingsCard.addView(backgroundRow);
+            addParameterSlider(effectSettingsCard, "Интенсивность фона", backgroundPercent,
+                    value -> backgroundPercent = value, true);
+        }
+
+        if (spec.showForeground) {
+            addParameterSlider(effectSettingsCard, "Интенсивность переднего плана", foregroundPercent,
+                    value -> foregroundPercent = value, true);
+        }
+
+        if (spec.showSection) {
+            Button section = primaryButton("Сегменты: " +
+                    (effectSectionEnabled ? "включены" : "выключены"));
+            section.setOnClickListener(v -> {
+                effectSectionEnabled = !effectSectionEnabled;
+                section.setText("Сегменты: " +
+                        (effectSectionEnabled ? "включены" : "выключены"));
+                updateEffectPreview();
+                applySelectedEffect();
+            });
+            effectSettingsCard.addView(section, fullWidthParams(dp(44)));
+        }
+
+        if (spec.showDirection) {
+            Button direction = primaryButton("Направление: " +
+                    (effectDirection == 0 ? "вправо →" : "← влево"));
+            direction.setOnClickListener(v -> {
+                effectDirection = effectDirection == 0 ? 1 : 0;
+                direction.setText("Направление: " +
+                        (effectDirection == 0 ? "вправо →" : "← влево"));
+                updateEffectPreview();
+                applySelectedEffect();
+            });
+            effectSettingsCard.addView(direction, fullWidthParams(dp(44)));
+        }
+
+        effectStatus = text(gattConnected && writeCharacteristic != null
+                        ? "Контроллер подключён."
+                        : "Предпросмотр доступен без подключения. Для отправки подключись во вкладке «Устройство».",
+                12, gattConnected && writeCharacteristic != null ? 0xFF35C77A : 0xFFFFC078, false);
+        effectStatus.setPadding(0, dp(8), 0, 0);
+        effectSettingsCard.addView(effectStatus);
+        updateEffectPreview();
+    }
+
+    private interface IntValueCallback { void onValue(int value); }
+    private interface ColorValueCallback { void onColor(int color); }
+
+    private void addParameterSlider(LinearLayout parent, String labelText, int initial,
+                                    IntValueCallback callback, boolean sendOnRelease) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = text(labelText, 14, TEXT, false);
         TextView value = text(initial + "%", 13, MUTED, true);
-        header.addView(label, new LinearLayout.LayoutParams(0,
+        row.addView(label, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(value);
-        parent.addView(header);
+        row.addView(value);
+        parent.addView(row);
 
         SeekBar seek = new SeekBar(this);
         seek.setMax(100);
-        seek.setProgress(initial);
+        seek.setProgress(Math.max(1, Math.min(100, initial)));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                value.setText(progress + "%");
-                if (speed) effectSpeed = Math.max(1, progress);
-                else effectBrightness = Math.max(1, progress);
+                int safe = Math.max(1, progress);
+                value.setText(safe + "%");
+                if (callback != null) callback.onValue(safe);
+                updateEffectPreview();
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
-                if (selectedEffectId >= 1 && gattConnected && writeCharacteristic != null) {
-                    applySelectedEffect();
-                }
+                if (sendOnRelease && selectedTab == 1 && gattConnected) applySelectedEffect();
             }
         });
         parent.addView(seek);
     }
 
+    private void refreshPaletteEditor() {
+        if (paletteEditorContainer == null) return;
+        paletteEditorContainer.removeAllViews();
+        paletteButtons.clear();
+        EffectSpec spec = effectSpec(selectedEffectId);
+        if (!spec.showForeground) {
+            paletteEditorContainer.addView(text(
+                    "Для этого эффекта отдельный цвет переднего плана в оригинальном редакторе скрыт.",
+                    12, MUTED, false));
+            return;
+        }
+
+        paletteEditorContainer.addView(text("Цветов: " + customPalette.length +
+                " / " + MAX_EFFECT_COLORS, 12, MUTED, false));
+
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        for (int i = 0; i < customPalette.length; i++) {
+            final int slot = i;
+            Button swatch = new Button(this);
+            swatch.setText(String.valueOf(i + 1));
+            swatch.setTextColor(Color.WHITE);
+            swatch.setAllCaps(false);
+            swatch.setBackground(rounded(customPalette[i], 10, 0xFF777780));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(46));
+            lp.setMargins(dp(3), dp(4), dp(3), dp(4));
+            row.addView(swatch, lp);
+            paletteButtons.add(swatch);
+            swatch.setOnClickListener(v -> showColorPickerDialog(slot, this::refreshPaletteEditor));
+            swatch.setOnLongClickListener(v -> {
+                if (customPalette.length <= 1) {
+                    Toast.makeText(this, "Оставь хотя бы один цвет.", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Удалить цвет " + (slot + 1) + "?")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Удалить", (dialog, which) -> {
+                            int[] reduced = new int[customPalette.length - 1];
+                            for (int from = 0, to = 0; from < customPalette.length; from++) {
+                                if (from != slot) reduced[to++] = customPalette[from];
+                            }
+                            customPalette = reduced;
+                            refreshPaletteEditor();
+                            updateEffectPreview();
+                        }).show();
+                return true;
+            });
+        }
+
+        Button add = primaryButton("+");
+        add.setTextSize(20);
+        add.setAllCaps(false);
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(dp(48), dp(46));
+        addLp.setMargins(dp(3), dp(4), dp(3), dp(4));
+        row.addView(add, addLp);
+        add.setOnClickListener(v -> {
+            if (customPalette.length >= MAX_EFFECT_COLORS) {
+                Toast.makeText(this, "Достигнут максимум: " + MAX_EFFECT_COLORS + " цветов.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            customPalette = Arrays.copyOf(customPalette, customPalette.length + 1);
+            customPalette[customPalette.length - 1] = customPalette[customPalette.length - 2];
+            int newSlot = customPalette.length - 1;
+            refreshPaletteEditor();
+            showColorPickerDialog(newSlot, this::refreshPaletteEditor);
+        });
+        scroll.addView(row);
+        paletteEditorContainer.addView(scroll);
+    }
+
+    private void updateEffectPreview() {
+        if (effectPreviewView != null) {
+            effectPreviewView.setScene(selectedEffectId, customPalette,
+                    effectBackgroundColor, foregroundPercent, backgroundPercent,
+                    effectSpeed, effectDirection, effectSectionEnabled, effectBrightness);
+        }
+    }
+
     private void applySelectedEffect() {
+        if (!isSupportedEffect(selectedEffectId)) {
+            setEffectStatus("Этот режим не поддерживается редактором ZENGGE 1.5.7.", true);
+            return;
+        }
         if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
-            setEffectStatus("Нет готового BLE-подключения. Открой вкладку «Устройство» и подключись.", true);
+            setEffectStatus("Предпросмотр доступен без подключения. Для отправки подключись к контроллеру.", true);
             return;
         }
         if (bleVersion < 0) {
-            setEffectStatus("Не определена BLE-версия. Выполни обычный поиск контроллера, затем подключись к нему.", true);
+            setEffectStatus("Не определена BLE-версия. Выполни обычный поиск контроллера и переподключись.", true);
+            return;
+        }
+        if (controllerProductId != 0x00AD) {
+            setEffectStatus("Эти DIY-эффекты предназначены для контроллера 0x00AD.", true);
             return;
         }
 
-        final byte[] rawCommand;
-        final String protocolLabel;
-        if (controllerProductId == 0x00AD) {
-            rawCommand = buildSymphonyCustomModeCommand(
-                    selectedEffectId, effectSpeed, effectBrightness);
-            protocolLabel = "E1 01";
-        } else if (controllerProductId >= 0xA2 && controllerProductId <= 0xAC
-                && selectedEffectId >= 1 && selectedEffectId <= 100) {
-            rawCommand = buildSymphonyEffectCommand(
-                    selectedEffectId, effectSpeed, effectBrightness);
-            protocolLabel = "0x42";
-        } else {
-            setEffectStatus("Для модели 0x" + String.format(Locale.ROOT, "%04X", controllerProductId)
-                    + " формат эффектов пока не определён.", true);
-            return;
-        }
-
+        byte[] rawCommand = buildSymphonyCustomModeCommand(selectedEffectId, effectSpeed,
+                effectBrightness, DEFAULT_EFFECT_DENSITY, effectDirection, customPalette,
+                effectBackgroundColor, effectSectionEnabled);
         pendingBleFrames.add(encodeUpperTransport(rawCommand, 0x0B));
-        setEffectStatus("Отправляю " + protocolLabel + " · модель " + selectedEffectId
-                + " · скорость " + effectSpeed + "% · яркость " + effectBrightness + "%…", true);
+        setEffectStatus("Отправляю " + effectSpec(selectedEffectId).name
+                + " · скорость " + effectSpeed + "% · цветов " + customPalette.length + "…", false);
         drainBleCommandQueue();
     }
 
-    private byte[] buildSymphonyCustomModeCommand(int model,int speed,int brightness) {
-        return buildSymphonyCustomModeCommand(model,speed,brightness,effectDensity,effectDirection,customPalette);
+    private byte[] buildSymphonyCustomModeCommand(int model, int speed, int brightness) {
+        return buildSymphonyCustomModeCommand(model, speed, brightness,
+                DEFAULT_EFFECT_DENSITY, effectDirection, customPalette,
+                effectBackgroundColor, effectSectionEnabled);
     }
-    private byte[] buildSymphonyCustomModeCommand(int model,int speed,int brightness,int[] colors) {
-        return buildSymphonyCustomModeCommand(model,speed,brightness,effectDensity,effectDirection,colors);
+
+    private byte[] buildSymphonyCustomModeCommand(int model, int speed, int brightness,
+                                                  int[] colors) {
+        return buildSymphonyCustomModeCommand(model, speed, brightness,
+                DEFAULT_EFFECT_DENSITY, effectDirection, colors,
+                effectBackgroundColor, effectSectionEnabled);
     }
-    private byte[] buildSymphonyCustomModeCommand(int model,int speed,int brightness,int density,int direction,int[] colors) {
-        EffectSpec spec=effectSpec(model);
-        int count=Math.max(1,Math.min(6,colors==null?0:colors.length));
-        ByteArrayOutputStream out=new ByteArrayOutputStream();
-        out.write(0xE1);out.write(0x01);out.write(0x00);
-        out.write(Math.max(1,Math.min(100,brightness)));
-        out.write(model&0xFF);out.write(spec.expand&0xFF);
-        out.write(direction==0?0:1);
-        out.write(Math.max(1,Math.min(100,density)));
-        out.write(Math.max(1,Math.min(100,speed)));
-        out.write(0x00);
-        writeSymphonyRgbRecord(out,0xFF000000);
+
+    private byte[] buildSymphonyCustomModeCommand(int model, int speed, int brightness,
+                                                  int density, int direction, int[] colors,
+                                                  int backgroundColor, boolean sectionEnabled) {
+        if (!isSupportedEffect(model)) {
+            throw new IllegalArgumentException("Unsupported ZENGGE DIY model " + model);
+        }
+        EffectSpec spec = effectSpec(model);
+        int safeSpeed = Math.max(1, Math.min(100, speed));
+        int safeBrightness = Math.max(1, Math.min(100, brightness));
+        int safeDensity = Math.max(0, Math.min(100, density));
+        int protocolDirection = spec.showDirection ? (direction == 1 ? 2 : 1) : 1;
+        int otherMode = spec.showSection ? (sectionEnabled ? 1 : 0) : spec.modelExpand;
+        int count = Math.max(1, Math.min(MAX_EFFECT_COLORS,
+                colors == null ? 0 : colors.length));
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0xE1);
+        out.write(0x01);
+        out.write(0x00);                    // Apply mode, not preview.
+        out.write(safeBrightness);
+        out.write(model & 0xFF);
+        out.write(otherMode & 0xFF);
+        out.write(protocolDirection & 0xFF);
+        out.write(safeDensity);
+        out.write(safeSpeed);
+        out.write(0x00);                    // rotate
+        writeSymphonyRgbRecord(out, spec.showBackground ? backgroundColor : Color.BLACK,
+                spec.showBackground ? backgroundPercent : 100);
         out.write(count);
-        for(int i=0;i<count;i++)writeSymphonyRgbRecord(out,colors[i]);
+        for (int i = 0; i < count; i++) {
+            writeSymphonyRgbRecord(out, colors[i], spec.showForeground ? foregroundPercent : 100);
+        }
         return out.toByteArray();
     }
-    private void writeSymphonyRgbRecord(ByteArrayOutputStream out,int argb) {
-        float[] hsv=new float[3];Color.colorToHSV(argb,hsv);
-        int hue=Math.max(0,Math.min(359,Math.round(hsv[0])));
-        int saturation=Math.max(0,Math.min(100,Math.round(hsv[1]*100f)));
-        int value=Math.max(0,Math.min(100,Math.round(hsv[2]*100f)));
-        int hs=((hue&0x1FF)<<7)|(saturation&0x7F);
-        out.write(0xA1);out.write((hs>>>8)&0xFF);out.write(hs&0xFF);out.write(value);
+
+    private void writeSymphonyRgbRecord(ByteArrayOutputStream out, int argb) {
+        writeSymphonyRgbRecord(out, argb, 100);
+    }
+
+    private void writeSymphonyRgbRecord(ByteArrayOutputStream out, int argb, int intensity) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(argb, hsv);
+        int hue = Math.max(0, Math.min(359, Math.round(hsv[0])));
+        int saturation = Math.max(0, Math.min(100, Math.round(hsv[1] * 100f)));
+        int value = Math.max(0, Math.min(100, Math.round(hsv[2] * 100f * Math.max(1, Math.min(100, intensity)) / 100f)));
+        int hs = ((hue & 0x1FF) << 7) | (saturation & 0x7F);
+        out.write(0xA1);
+        out.write((hs >>> 8) & 0xFF);
+        out.write(hs & 0xFF);
+        out.write(value);
     }
 
     private byte[] buildSymphonyEffectCommand(int effectId, int speed, int brightness) {
@@ -897,61 +1023,284 @@ public class MainActivity extends Activity {
     }
 
     private static final class EffectPreviewView extends View {
-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int model=1,speed=50,brightness=80,density=25,direction=1;
-        private int[] palette={Color.RED,Color.YELLOW,Color.BLUE};
-        private long started=SystemClock.uptimeMillis();
-        EffectPreviewView(Context c){super(c);}
-        void setScene(int m,int[] c,int s,int b,int den,int dir){
-            if(model!=m)started=SystemClock.uptimeMillis();model=m;
-            palette=c==null||c.length==0?new int[]{Color.RED,Color.YELLOW,Color.BLUE}:c.clone();
-            speed=Math.max(1,Math.min(100,s));brightness=Math.max(1,Math.min(100,b));
-            density=Math.max(1,Math.min(100,den));direction=dir==0?0:1;invalidate();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int model = 1;
+        private int[] palette = {Color.RED, Color.BLUE};
+        private int backgroundColor = Color.BLACK;
+        private int speed = 50;
+        private int brightness = 80;
+        private int foregroundPercent = 100;
+        private int backgroundPercent = 100;
+        private int direction = 0;
+        private boolean sectionEnabled = true;
+        private long startedAt = SystemClock.uptimeMillis();
+
+        EffectPreviewView(Context context) {
+            super(context);
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
         }
-        @Override protected void onDraw(Canvas canvas){
-            super.onDraw(canvas);float w=getWidth(),h=getHeight();canvas.drawColor(0xFF080B12);
-            if(w<=0||h<=0)return;
-            paint.setColor(0xFF171D28);canvas.drawRoundRect(dp(10),dp(10),w-dp(10),h-dp(10),dp(18),dp(18),paint);
-            float t=(SystemClock.uptimeMillis()-started)/1000f,rate=.35f+speed/35f;
-            int n=Math.max(18,Math.min(42,(int)(w/dp(12))));
-            float left=dp(24),step=(w-2*left)/(n-1),y=h/2f,rad=Math.max(dp(3),Math.min(dp(7),step*.3f));
-            float breathe=.25f+.75f*((float)Math.sin(t*rate*1.6f)+1f)/2f;
-            for(int i=0;i<n;i++){
-                float p=(float)i/(n-1),phase=(direction==1?p:1-p)*n,e=.9f;int ci=i%palette.length;
-                switch(model){
-                    case 1:e=.2f+.8f*((float)Math.sin(phase*.42f-t*rate*2)+1f)/2f;ci=mod(i+(int)(t*rate*2),palette.length);break;
-                    case 2:case 17:case 18:case 73:e=tail(phase,t*rate*2.4f,n);ci=0;break;
-                    case 3:case 5:e=.3f+.7f*((float)Math.sin(phase*.22f-t*rate)+1f)/2f;ci=mod(i/3+(int)(t*rate),palette.length);break;
-                    case 4:case 8:e=mod(i/Math.max(2,density/12),2)==0?1:.18f;ci=mod(i/4+(int)(t*rate),palette.length);break;
-                    case 6:case 20:case 48:case 49:case 50:case 72:e=chase(i,n,t*rate*2);ci=mod(i/3,palette.length);break;
-                    case 7:case 15:case 23:case 24:e=Math.max(.1f,1-Math.min(1,Math.abs((float)Math.sin(phase*.3f+t*rate))*1.2f));break;
-                    case 9:case 26:case 69:case 75:e=breathe;break;
-                    case 10:e=(((int)(t*rate*3)&1)==(i&1))?1:.15f;break;
-                    case 11:case 14:e=(((int)(t*rate*5)&1)==0)?1:.12f;ci=i%Math.min(2,palette.length);break;
-                    case 12:case 13:case 60:case 61:case 65:case 66:case 67:case 68:case 71:e=.12f+.88f*(float)Math.pow((Math.sin((i+1)*7.19+t*rate*3.1)+1f)/2f,3);ci=mod(i+(int)(t*rate),palette.length);break;
-                    case 16:case 64:case 76:case 77:e=(float)Math.pow((Math.sin(t*rate*5+i*.45f)+1f)/2f,2);ci=mod(i/2+(int)(t*rate),palette.length);break;
-                    case 19:e=Math.max(.15f,(float)Math.pow((Math.sin(t*rate+p*3)+1f)/2f,2));ci=0;break;
-                    case 21:case 22:case 74:e=.25f+.75f*((float)Math.sin(p*4+t*rate)+1f)/2f;ci=mod((int)(p*palette.length+t*rate),palette.length);break;
-                    case 101:e=1;ci=Math.min(palette.length-1,(int)(p*palette.length));break;
-                    case 102:e=1;ci=0;break;
-                    default:e=.25f+.75f*((float)Math.sin(p*5+t*rate)+1f)/2f;ci=mod(i+(int)(t*rate),palette.length);
+
+        void setScene(int model, int[] colors, int background,
+                      int foregroundPercent, int backgroundPercent, int speed,
+                      int direction, boolean section, int brightness) {
+            if (this.model != model) startedAt = SystemClock.uptimeMillis();
+            this.model = model;
+            this.palette = colors == null || colors.length == 0
+                    ? new int[]{Color.WHITE} : colors.clone();
+            this.backgroundColor = scaleBrightness(background,
+                    Math.max(1, Math.min(100, backgroundPercent)) / 100f);
+            this.foregroundPercent = Math.max(1, Math.min(100, foregroundPercent));
+            this.backgroundPercent = Math.max(1, Math.min(100, backgroundPercent));
+            this.speed = Math.max(1, Math.min(100, speed));
+            this.brightness = Math.max(1, Math.min(100, brightness));
+            this.direction = direction == 0 ? 0 : 1;
+            this.sectionEnabled = section;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float width = getWidth();
+            float height = getHeight();
+            canvas.drawColor(0xFF080B12);
+            if (width <= 0 || height <= 0) return;
+
+            float density = getResources().getDisplayMetrics().density;
+            float margin = 12f * density;
+            float gap = 4f * density;
+            float ledWidth = (width - margin * 2f - gap * 15f) / 16f;
+            float ledHeight = Math.min(25f * density, height - 20f * density);
+            float top = (height - ledHeight) / 2f;
+            float time = (SystemClock.uptimeMillis() - startedAt) / 1000f;
+            float rate = 0.25f + speed / 36f;
+            int[] frame = new int[16];
+
+            for (int i = 0; i < 16; i++) {
+                int position = direction == 0 ? i : 15 - i;
+                float phase = position / 15f;
+                float level = 1f;
+                int color = backgroundColor;
+                int primary = paletteAt(position + (int)(time * rate * 2f));
+
+                switch (model) {
+                    case 1: // Wave
+                        level = 0.5f + 0.5f * (float)Math.sin(position * 0.75f - time * rate * 2.4f);
+                        color = blend(backgroundColor, primary, level);
+                        break;
+                    case 2: // Meteor
+                        level = tail(position, time * rate * 3f, 16, 3.2f);
+                        color = blend(backgroundColor, paletteAt((int)(time * rate * 3f)), level);
+                        break;
+                    case 3: // Streamer
+                        level = pulseBand(position, time * rate * 2f, 16, 3.5f);
+                        color = blend(backgroundColor, primary, level);
+                        break;
+                    case 4: // Building blocks
+                        level = ((position / 3 + (int)(time * rate)) & 1) == 0 ? 1f : 0.08f;
+                        color = blend(backgroundColor, paletteAt(position / 3), level);
+                        break;
+                    case 5: // Running water
+                        level = 0.25f + 0.75f * (0.5f + 0.5f *
+                                (float)Math.sin(position * 0.95f - time * rate * 1.5f));
+                        color = blend(backgroundColor, primary, level);
+                        break;
+                    case 6: // Chase
+                        level = chase(position, 16, time * rate * 2.4f, 2.5f);
+                        color = blend(backgroundColor, paletteAt((int)(time * rate * 2f)), level);
+                        break;
+                    case 7: // Horse racing
+                        level = Math.max(chase(position,16,time*rate*1.6f,2.1f),
+                                Math.max(chase(position,16,time*rate*1.6f+5.3f,2.1f),
+                                         chase(position,16,time*rate*1.6f+10.6f,2.1f)));
+                        color = blend(backgroundColor, paletteAt(position / 5 + (int)time), level);
+                        break;
+                    case 8: // Cycle
+                        color = paletteAt((int)(time * rate) + position / 2);
+                        level = 1f;
+                        break;
+                    case 9: // Breathe
+                        level = 0.08f + 0.92f * (0.5f + 0.5f *
+                                (float)Math.sin(time * rate * 1.7f));
+                        color = blend(backgroundColor, paletteAt(0), level);
+                        break;
+                    case 10: // Jump
+                        level = Math.max(chase(position,16,time*rate*2.7f,0.8f),
+                                chase(position,16,time*rate*2.7f+8f,0.8f));
+                        color = blend(backgroundColor, paletteAt(position / 4), level);
+                        break;
+                    case 11: // Strobe
+                        level = ((int)(time * rate * 5f) & 1) == 0 ? 1f : 0.02f;
+                        color = blend(backgroundColor, paletteAt(0), level);
+                        break;
+                    case 12: // Twinkling stars
+                        level = star(position, time, rate, 0.22f);
+                        color = blend(backgroundColor, paletteAt(position + (int)(time * rate)), level);
+                        break;
+                    case 13: // Stars wink
+                        level = star(position, time, rate * 0.65f, 0.05f);
+                        color = blend(backgroundColor, paletteAt(position / 2), level);
+                        break;
+                    case 14: // Warning
+                        level = ((int)(time * rate * 4f) & 1) == 0 ? 1f : 0.18f;
+                        color = blend(backgroundColor, paletteAt(position / 8), level);
+                        break;
+                    case 15: // Collision
+                        level = Math.max(chase(position,16,time*rate*1.3f,1.9f),
+                                chase(position,16,15f-time*rate*1.3f,1.9f));
+                        color = blend(backgroundColor, paletteAt(position / 4), level);
+                        break;
+                    case 16: // Fireworks
+                        level = burst(position, time, rate);
+                        color = blend(backgroundColor, paletteAt((int)(time * rate * 1.8f)), level);
+                        break;
+                    case 17: // Comet
+                        level = tail(position, time * rate * 3f, 16, 2.5f);
+                        color = blend(backgroundColor, paletteAt(position / 3 + (int)time), level);
+                        break;
+                    case 18: // Gradient meteor
+                        level = tail(position, time * rate * 2.2f, 16, 4.5f);
+                        color = blend(backgroundColor, paletteGradient(phase + time * rate * 0.08f), level);
+                        break;
+                    case 19: // Volcano
+                        level = Math.max(0.06f, (float)Math.exp(-Math.abs(position - 7.5f) /
+                                (1.3f + 2.3f * (0.5f + 0.5f * (float)Math.sin(time * rate))));
+                        color = blend(backgroundColor, paletteAt(position / 5), level);
+                        break;
+                    case 20: // Faster light
+                        level = chase(position, 16, time * rate * 4.5f, 1.0f);
+                        color = blend(backgroundColor, paletteAt((int)(time * rate)), level);
+                        break;
+                    case 21: // Rainbow bridge
+                        color = paletteGradient(phase + time * rate * 0.12f);
+                        level = 1f;
+                        break;
+                    case 22: // Gradient overlay
+                        level = 0.3f + 0.7f * (0.5f + 0.5f *
+                                (float)Math.sin(position * 0.7f + time * rate));
+                        color = blend(backgroundColor, paletteGradient(phase), level);
+                        break;
+                    case 101: // Static gradient
+                        color = paletteGradient(phase);
+                        level = 1f;
+                        break;
+                    default:
+                        level = 0.25f + 0.75f * (0.5f + 0.5f *
+                                (float)Math.sin(position * 0.5f + time * rate));
+                        color = blend(backgroundColor, primary, level);
+                        break;
                 }
-                float intensity=Math.max(.04f,Math.min(1,e*brightness/100f));int c=palette[mod(ci,palette.length)];float x=left+i*step;
-                paint.setColor(scale(c,intensity*.3f));canvas.drawCircle(x,y,rad*2.1f,paint);
-                paint.setColor(scale(c,intensity));canvas.drawCircle(x,y,rad,paint);
-                paint.setColor(scale(Color.WHITE,intensity*.55f));canvas.drawCircle(x,y,rad*.32f,paint);
+
+                if (sectionEnabled && effectHasSections(model)) {
+                    int inGroup = i % 4;
+                    if ((i / 4) % 2 == 1 && (model == 4 || model == 8 || model == 22)) {
+                        color = blend(backgroundColor, color, 0.78f + 0.22f * (inGroup / 3f));
+                    }
+                }
+                frame[i] = scaleBrightness(color, brightness / 100f);
             }
-            postInvalidateDelayed(65);
+
+            for (int i = 0; i < 16; i++) {
+                float left = margin + i * (ledWidth + gap);
+                float right = left + ledWidth;
+                paint.setColor(0xFF252A33);
+                canvas.drawRoundRect(left - 1, top - 1, right + 1, top + ledHeight + 1,
+                        5f * density, 5f * density, paint);
+                paint.setColor(frame[i]);
+                canvas.drawRoundRect(left, top, right, top + ledHeight,
+                        4f * density, 4f * density, paint);
+            }
+            postInvalidateDelayed(Math.max(45, 170 - speed));
         }
-        private float tail(float p,float head,int n){float d=(p-head)%n;if(d<0)d+=n;d=Math.min(d,n-d);return Math.max(.16f,(float)Math.exp(-d/Math.max(2,n*.12f)));}
-        private float chase(int i,int n,float head){float p=(head%n+n)%n,d=Math.abs(i-p);d=Math.min(d,n-d);return Math.max(.08f,1-d/Math.max(2,n*.18f));}
-        private int mod(int a,int b){int r=a%b;return r<0?r+b:r;}
-        private int scale(int c,float f){f=Math.max(0,Math.min(1,f));return Color.rgb(Math.round(Color.red(c)*f),Math.round(Color.green(c)*f),Math.round(Color.blue(c)*f));}
-        private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
+
+        private boolean effectHasSections(int value) {
+            return (value >= 7 && value <= 16) || (value >= 20 && value <= 22);
+        }
+
+        private int paletteAt(int index) {
+            return scaleBrightness(palette[positiveMod(index, palette.length)],
+                    foregroundPercent / 100f);
+        }
+
+        private int paletteGradient(float position) {
+            float normalized = position - (float)Math.floor(position);
+            float scaled = normalized * palette.length;
+            int left = positiveMod((int)scaled, palette.length);
+            int right = (left + 1) % palette.length;
+            int first = scaleBrightness(palette[left], foregroundPercent / 100f);
+            int second = scaleBrightness(palette[right], foregroundPercent / 100f);
+            return blend(first, second, scaled - (float)Math.floor(scaled));
+        }
+
+        private float tail(float point, float head, int count, float width) {
+            float pos = head % count;
+            if (pos < 0) pos += count;
+            float distance = Math.abs(point - pos);
+            distance = Math.min(distance, count - distance);
+            return Math.max(0.025f, (float)Math.exp(-distance / width));
+        }
+
+        private float chase(float point, int count, float head, float width) {
+            float distance = tail(point, head, count, width);
+            return Math.max(0f, Math.min(1f, (distance - 0.03f) / 0.94f));
+        }
+
+        private float pulseBand(float point, float head, int count, float width) {
+            float pos = head % count;
+            if (pos < 0) pos += count;
+            float distance = Math.abs(point - pos);
+            distance = Math.min(distance, count - distance);
+            return distance <= width ? 1f - distance / width : 0.04f;
+        }
+
+        private float star(int point, float time, float rate, float min) {
+            double wave = Math.sin(point * 17.73 + Math.floor(time * rate * 2.2) * 4.17);
+            double sparkle = Math.pow((wave + 1.0) / 2.0, 9.0);
+            return (float)(min + (1.0 - min) * sparkle);
+        }
+
+        private float burst(int point, float time, float rate) {
+            float phase = (float)((time * rate * 0.9) % 2.5);
+            float centre = 7.5f + 5.5f * (float)Math.sin(time * rate * 0.43f);
+            float distance = Math.abs(point - centre);
+            float radius = phase * 5.2f;
+            float ring = Math.max(0f, 1f - Math.abs(distance - radius) / 2.2f);
+            float flash = phase < 0.18f ? (0.18f - phase) / 0.18f : 0f;
+            return Math.max(ring, flash);
+        }
+
+        private int positiveMod(int value, int mod) {
+            int result = value % mod;
+            return result < 0 ? result + mod : result;
+        }
+
+        private int blend(int first, int second, float amount) {
+            amount = Math.max(0f, Math.min(1f, amount));
+            return Color.rgb(
+                    Math.round(Color.red(first) * (1f - amount) + Color.red(second) * amount),
+                    Math.round(Color.green(first) * (1f - amount) + Color.green(second) * amount),
+                    Math.round(Color.blue(first) * (1f - amount) + Color.blue(second) * amount));
+        }
+
+        private int scaleBrightness(int color, float factor) {
+            factor = Math.max(0f, Math.min(1f, factor));
+            return Color.rgb(
+                    Math.round(Color.red(color) * factor),
+                    Math.round(Color.green(color) * factor),
+                    Math.round(Color.blue(color) * factor));
+        }
     }
 
     private void showColorPickerDialog(int slot, Runnable onChanged) {
-        int initial = customPalette[slot];
+        if (slot < 0 || slot >= customPalette.length) return;
+        showRgbColorDialog(customPalette[slot], "Цвет " + (slot + 1), color -> {
+            customPalette[slot] = color;
+            if (onChanged != null) onChanged.run();
+            refreshPaletteEditor();
+            updateEffectPreview();
+        });
+    }
+
+    private void showRgbColorDialog(int initial, String title, ColorValueCallback callback) {
         int red = Color.red(initial), green = Color.green(initial), blue = Color.blue(initial);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -969,14 +1318,12 @@ public class MainActivity extends Activity {
         r.setOnSeekBarChangeListener(simpleSeekListener(refresh));
         g.setOnSeekBarChangeListener(simpleSeekListener(refresh));
         b.setOnSeekBarChangeListener(simpleSeekListener(refresh));
-        new AlertDialog.Builder(this).setTitle("Выбор цвета " + (slot + 1))
+        new AlertDialog.Builder(this).setTitle(title)
                 .setView(panel)
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Готово", (dialog, which) -> {
-                    customPalette[slot] = Color.rgb(r.getProgress(), g.getProgress(), b.getProgress());
-                    if (onChanged != null) onChanged.run();
-                    updateEffectPreview();
-                    refreshPaletteButtons();
+                    int selected = Color.rgb(r.getProgress(), g.getProgress(), b.getProgress());
+                    if (callback != null) callback.onColor(selected);
                 }).show();
     }
 
@@ -1021,15 +1368,19 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { return new JSONArray(); }
     }
 
-    private void saveCustomEffect(String name, int model, int[] colors, int speed, int brightness, int density, int direction) {
+    private void saveCustomEffect(String name, int model, int[] colors, int speed,
+                                  int background, boolean sectionEnabled, int direction) {
         try {
             JSONArray all = loadCustomEffects();
             JSONObject preset = new JSONObject();
             preset.put("name", name);
             preset.put("model", model);
             preset.put("speed", speed);
-            preset.put("brightness", brightness);
-            preset.put("density", density);
+            preset.put("brightness", effectBrightness);
+            preset.put("background", background);
+            preset.put("foregroundPercent", foregroundPercent);
+            preset.put("backgroundPercent", backgroundPercent);
+            preset.put("section", sectionEnabled);
             preset.put("direction", direction);
             JSONArray palette = new JSONArray();
             for (int color : colors) palette.put(color);
@@ -1045,19 +1396,30 @@ public class MainActivity extends Activity {
 
     private void applySavedCustomEffect(JSONObject preset) {
         try {
-            selectedEffectId = preset.optInt("model", 1);
-            effectSpeed = preset.optInt("speed", 80);
-            effectBrightness = preset.optInt("brightness", 80);
-            effectDensity = preset.optInt("density", 25);
-            effectDirection = preset.optInt("direction", 1);
+            int storedModel = preset.optInt("model", 1);
+            selectedEffectId = isSupportedEffect(storedModel) ? storedModel : 1;
+            effectSpeed = Math.max(1, Math.min(100, preset.optInt("speed", 50)));
+            effectBrightness = Math.max(1, Math.min(100, preset.optInt("brightness", 80)));
+            effectBackgroundColor = preset.optInt("background", Color.BLACK);
+            foregroundPercent = Math.max(1, Math.min(100, preset.optInt("foregroundPercent", 100)));
+            backgroundPercent = Math.max(1, Math.min(100, preset.optInt("backgroundPercent", 100)));
+            effectSectionEnabled = preset.optBoolean("section", true);
+            effectDirection = preset.optInt("direction", 0);
+
             JSONArray colors = preset.optJSONArray("colors");
-            if (colors != null) {
-                for (int i = 0; i < Math.min(customPalette.length, colors.length()); i++) {
-                    customPalette[i] = colors.optInt(i, customPalette[i]);
+            if (colors != null && colors.length() > 0) {
+                int count = Math.max(1, Math.min(MAX_EFFECT_COLORS, colors.length()));
+                customPalette = new int[count];
+                for (int i = 0; i < count; i++) {
+                    customPalette[i] = colors.optInt(i, Color.WHITE);
                 }
+            } else {
+                customPalette = new int[]{Color.WHITE};
             }
+
             showTab(1);
             refreshEffectControls();
+            refreshPaletteEditor();
             updateEffectPreview();
             applySelectedEffectWithPalette(customPalette);
         } catch (Exception e) {
@@ -1067,19 +1429,20 @@ public class MainActivity extends Activity {
 
     private void applySelectedEffectWithPalette(int[] palette) {
         if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
-            setEffectStatus("Сначала подключись к контроллеру во вкладке «Устройство».", true);
+            setEffectStatus("Предпросмотр доступен без подключения. Для отправки подключись к контроллеру.", true);
             return;
         }
         if (bleVersion < 0) {
             setEffectStatus("Не определена BLE-версия. Переподключись к контроллеру через поиск.", true);
             return;
         }
-        if (controllerProductId != 0x00AD) {
-            setEffectStatus("Редактор палитры сейчас поддерживает контроллер 0x00AD.", true);
+        if (controllerProductId != 0x00AD || !isSupportedEffect(selectedEffectId)) {
+            setEffectStatus("Для этой команды требуется контроллер 0x00AD и режим из оригинального списка 1–22 или 101.", true);
             return;
         }
-        byte[] raw = buildSymphonyCustomModeCommand(
-                selectedEffectId, effectSpeed, effectBrightness, effectDensity, effectDirection, palette);
+        byte[] raw = buildSymphonyCustomModeCommand(selectedEffectId, effectSpeed,
+                effectBrightness, DEFAULT_EFFECT_DENSITY, effectDirection, palette,
+                effectBackgroundColor, effectSectionEnabled);
         pendingBleFrames.add(encodeUpperTransport(raw, 0x0B));
         setEffectStatus("Отправляю свой эффект · модель " + selectedEffectId
                 + " · " + palette.length + " цветов…", false);
@@ -1087,11 +1450,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshPaletteButtons() {
-        for(int i=0;i<paletteButtons.size()&&i<customPalette.length;i++){
-            Button b=paletteButtons.get(i);
-            if(b!=null&&b.getParent()!=null)b.setBackground(rounded(customPalette[i],10,0xFF777780));
-        }
+        refreshPaletteEditor();
     }
+
     private void setEffectStatus(String message, boolean warning) {
         if (effectStatus != null && effectStatus.getParent() != null) {
             effectStatus.setText(message);
