@@ -469,23 +469,24 @@ public class MainActivity extends Activity {
         Button dynamic = primaryButton("Обычные");
         Button colored = primaryButton("Цветовые");
         Button nativeModes = primaryButton("Встроенные");
-        Button[] categoryButtons = iotbtController
-                ? new Button[]{nativeModes}
-                : new Button[]{dynamic, colored, nativeModes};
+        // Always show the full category bar. On IOTBT, ordinary 0x42/0x41
+        // commands may be unsupported, but hiding the categories makes the editor
+        // look incomplete and prevents users from seeing the available sections.
+        Button[] categoryButtons = new Button[]{dynamic, colored, nativeModes};
         for (int i = 0; i < categoryButtons.length; i++) {
-            final int category = iotbtController ? 2 : i;
+            final int category = i;
             Button categoryButton = categoryButtons[i];
             categoryButton.setTextSize(11);
             categoryButton.setAlpha(classicCategory == category ? 1f : 0.55f);
             LinearLayout.LayoutParams categoryParams =
-                    new LinearLayout.LayoutParams(0, dp(46), iotbtController ? 3f : 1f);
+                    new LinearLayout.LayoutParams(0, dp(46), 1f);
             categoryParams.setMargins(dp(2), 0, dp(2), 0);
             categories.addView(categoryButton, categoryParams);
             categoryButton.setOnClickListener(v -> {
                 if (dynamicProgramRunning) stopDynamicProgram(false);
                 classicCategory = category;
                 for (int j = 0; j < categoryButtons.length; j++) {
-                    categoryButtons[j].setAlpha(iotbtController || j == category ? 1f : 0.55f);
+                    categoryButtons[j].setAlpha(j == category ? 1f : 0.55f);
                 }
                 refreshClassicCarousel();
                 refreshClassicControls();
@@ -494,7 +495,7 @@ public class MainActivity extends Activity {
         content.addView(categories);
         if (iotbtController) {
             TextView profileHint = text(
-                    "Профиль IOTBT: доступны встроенные эффекты E1 01. Заводские режимы 0x42 и цветовые режимы 0x41 для этого имени контроллера скрыты.",
+                    "Профиль IOTBT: все категории показаны. Встроенные E1 01 предназначены для этого профиля; команды обычных 0x42 и цветовых 0x41 режимов могут не поддерживаться контроллером.",
                     11, MUTED, false);
             profileHint.setPadding(dp(2), dp(6), dp(2), 0);
             content.addView(profileHint);
