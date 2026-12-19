@@ -81,6 +81,8 @@ public class MainActivity extends Activity {
     private int ledVersion = -1;
     private int negotiatedMtu = 23;
     private boolean notificationsReady = false;
+    private String lastBleNotification = "Пока нет ответа от контроллера";
+    private TextView deviceReplyLabel;
     private BluetoothGattCharacteristic writeCharacteristic;
     private BluetoothGattCharacteristic notifyCharacteristic;
     private final List<byte[]> pendingBleFrames = new ArrayList<>();
@@ -222,10 +224,17 @@ public class MainActivity extends Activity {
                 "0x%04X%s", controllerProductId, productIdFromAdvert ? " · из BLE-рекламы" : " · по данным прошивки"));
         addDivider(infoCard);
         addInfoRow(infoCard, "Версия BLE / LED", (bleVersion < 0 ? "не считана" : String.valueOf(bleVersion))
-                + " / " + (ledVersion < 0 ? "не считана" : String.valueOf(ledVersion)));
+                + " / " + (ledVersion < 0 ? "не считана" : String.valueOf(ledVersion))
+                + (bleVersion < 0 ? " · выполни поиск, не MAC-подключение" : (bleVersion >= 8 ? " · транспорт v1" : " · транспорт v0")));
         addDivider(infoCard);
         addInfoRow(infoCard, "MAC-адрес", "08:65:F0:BE:3F:54");
         content.addView(infoCard);
+
+        addSection("Ответ контроллера");
+        LinearLayout replyCard = card();
+        deviceReplyLabel = text(lastBleNotification, 12, MUTED, false);
+        replyCard.addView(deviceReplyLabel);
+        content.addView(replyCard);
 
         addSection("Подключение");
         scanButton = primaryButton(deviceActionText());
@@ -245,6 +254,10 @@ public class MainActivity extends Activity {
         Button knownMacButton = primaryButton("Подключиться по MAC контроллера");
         knownMacButton.setOnClickListener(v -> connectKnownMacAction());
         content.addView(knownMacButton, fullWidthParams(dp(52)));
+
+        Button queryButton = primaryButton("Прочитать состояние контроллера");
+        queryButton.setOnClickListener(v -> sendStateQuery());
+        content.addView(queryButton, fullWidthParams(dp(48)));
 
         TextView scanHint = text("Поиск идёт до 25 секунд. Приложение показывает все найденные BLE-устройства, даже если у них нет имени. Если поиск не видит контроллер, попробуй подключение по его сохранённому MAC.", 12, MUTED, false);
         scanHint.setPadding(dp(2), dp(8), dp(2), dp(8));
@@ -345,10 +358,12 @@ public class MainActivity extends Activity {
         send.setOnClickListener(v -> applySelectedEffect());
         content.addView(send, fullWidthParams(dp(52)));
 
+        Button query = primaryButton("Проверить ответ контроллера");
+        query.setOnClickListener(v -> sendStateQuery());
+        content.addView(query, fullWidthParams(dp(48)));
+
         TextView note = text(
-                "В этой версии используется встроенный набор Symphony 1–100. Именованные DIY-шаблоны " +
-                "(«Волна», «Метеор», «Стример» и другие) — отдельная функция оригинального приложения; " +
-                "их кадровый формат ещё не восстановлен и здесь не подменяется случайными номерами.",
+                "Команды эффектов используют модель и BLE-версию, считанные при обычном поиске. Для ручного подключения по MAC сначала выполни поиск, чтобы получить версию транспорта. Именованные DIY-шаблоны «Волна», «Метеор» и другие пока не добавлены.",
                 12, 0xFFFFC078, false);
         note.setPadding(dp(2), dp(12), dp(2), dp(4));
         content.addView(note);
@@ -391,6 +406,10 @@ public class MainActivity extends Activity {
             setEffectStatus("Нет готового BLE-подключения. Открой вкладку «Устройство» и подключись.", true);
             return;
         }
+        if (bleVersion < 0) {
+            setEffectStatus("Не удалось определить BLE-версию контроллера. Вернись во вкладку «Устройство», запусти обычный поиск и подключись к найденному устройству, а не по MAC.", true);
+            return;
+        }
         if (controllerProductId < 0xA2 || controllerProductId > 0xAD) {
             setEffectStatus("Команда 0x42 предназначена для Symphony 0xA2–0xAD. Обнаружен 0x"
                     + String.format(Locale.ROOT, "%04X", controllerProductId) + ".", true);
@@ -406,7 +425,7 @@ public class MainActivity extends Activity {
         byte[] command = new byte[] {
                 0x42,
                 (byte) effectId,
-                (byte) Math.max(0, Math.min(100, speed)),
+                (byte) Math.max(1, Math.min(100, speed)),
                 (byte) Math.max(1, Math.min(100, brightness)),
                 0x00
         };
@@ -416,6 +435,27 @@ public class MainActivity extends Activity {
         }
         command[command.length - 1] = (byte) checksum;
         return command;
+    }
+
+    private void sendStateQuery() {
+        if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
+            showDiagnostic("Сначала подключись к контроллеру.", true);
+            return;
+        }
+        // ZENGGE state_upload command: 81 8A 8B + sum8 checksum = 96.
+        byte[] query = new byte[] {(byte) 0x81, (byte) 0x8A, (byte) 0x8B, (byte) 0x96};
+        pendingBleFrames.add(encodeUpperTransport(query, 0x0A));
+        showDiagnostic("Запрашиваю состояние через FF01 (cmdId 0A)…", false);
+        drainBleCommandQueue();
+    }
+
+    private void showDiagnostic(String message, boolean warning) {
+        if (effectStatus != null) {
+            setEffectStatus(message, warning);
+        } else {
+            setConnectionStatus(warning ? "Проверка не выполнена" : "Проверка связи",
+                    message, !warning);
+        }
     }
 
     private byte[] encodeUpperTransport(byte[] payload, int commandId) {
@@ -440,6 +480,23 @@ public class MainActivity extends Activity {
         }
         System.arraycopy(payload, 0, packet, headerLength, payload.length);
         return packet;
+    }
+
+    private String extractTransportPayload(byte[] packet) {
+        if (packet == null || packet.length < 8) return packet == null ? "" : bytesToHex(packet);
+        int control = packet[0] & 0xFF;
+        boolean segmented = (control & 0x40) != 0;
+        int marker = ((packet[2] & 0xFF) << 8) | (packet[3] & 0xFF);
+        if (!segmented && marker == 0x8000) {
+            int length = ((packet[4] & 0xFF) << 8) | (packet[5] & 0xFF);
+            int start = (control & 0x03) == 1 ? 9 : 8;
+            if (packet.length >= start && length > 0 && packet.length >= start + length) {
+                byte[] payload = new byte[length];
+                System.arraycopy(packet, start, payload, 0, length);
+                return bytesToHex(payload);
+            }
+        }
+        return bytesToHex(packet);
     }
 
     private String bytesToHex(byte[] bytes) {
@@ -728,8 +785,13 @@ public class MainActivity extends Activity {
             byte[] value = characteristic.getValue();
             if (value != null) {
                 String received = bytesToHex(value);
+                String payload = extractTransportPayload(value);
+                String shown = "FF02: " + payload + " (пакет " + received + ")";
                 runOnUiThread(() -> {
-                    if (effectStatus != null) setEffectStatus("Ответ FF02: " + received, false);
+                    lastBleNotification = shown;
+                    if (deviceReplyLabel != null) deviceReplyLabel.setText(shown);
+                    if (effectStatus != null) setEffectStatus(shown, false);
+                    else setConnectionStatus("Получен ответ контроллера", shown, true);
                 });
             }
         }
@@ -738,8 +800,13 @@ public class MainActivity extends Activity {
         public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) {
             if (gatt != bluetoothGatt || !ZENGGE_READ_UUID.equals(characteristic.getUuid()) || value == null) return;
             String received = bytesToHex(value);
+            String payload = extractTransportPayload(value);
+            String shown = "FF02: " + payload + " (пакет " + received + ")";
             runOnUiThread(() -> {
-                if (effectStatus != null) setEffectStatus("Ответ FF02: " + received, false);
+                lastBleNotification = shown;
+                if (deviceReplyLabel != null) deviceReplyLabel.setText(shown);
+                if (effectStatus != null) setEffectStatus(shown, false);
+                else setConnectionStatus("Получен ответ контроллера", shown, true);
             });
         }
 
@@ -986,6 +1053,26 @@ public class MainActivity extends Activity {
 
     private void readControllerAdvertisement(ScanRecord record) {
         if (record == null) return;
+
+        // Newer ZENGGE firmware puts the identity header into service data under FFFF.
+        // Layout: BLE version at byte 3, product ID at 10..11, LED version at 13.
+        try {
+            byte[] ffff = record.getServiceData(new ParcelUuid(ZENGGE_SERVICE_UUID));
+            if (ffff != null && (ffff.length == 16 || ffff.length == 29)) {
+                int parsedBleVersion = ffff[3] & 0xFF;
+                int parsedProduct = ((ffff[10] & 0xFF) << 8) | (ffff[11] & 0xFF);
+                int parsedLedVersion = ffff[13] & 0xFF;
+                if (parsedProduct != 0) {
+                    bleVersion = parsedBleVersion;
+                    controllerProductId = parsedProduct;
+                    ledVersion = parsedLedVersion;
+                    productIdFromAdvert = true;
+                    return;
+                }
+            }
+        } catch (Exception ignored) { }
+
+        // Older ZENGGE devices use a 14-byte service record on 5A00/5B00/5C00.
         try {
             Map<ParcelUuid, byte[]> serviceData = record.getServiceData();
             if (serviceData != null) {
@@ -995,24 +1082,31 @@ public class MainActivity extends Activity {
                             || uuid.startsWith("00005C"))) continue;
                     byte[] data = entry.getValue();
                     if (data != null && data.length == 14) {
-                        bleVersion = data[1] & 0xFF;
-                        controllerProductId = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
-                        ledVersion = data[11] & 0xFF;
-                        productIdFromAdvert = true;
-                        return;
+                        int parsedProduct = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
+                        if (parsedProduct != 0) {
+                            bleVersion = data[1] & 0xFF;
+                            controllerProductId = parsedProduct;
+                            ledVersion = data[11] & 0xFF;
+                            productIdFromAdvert = true;
+                            return;
+                        }
                     }
                 }
             }
         } catch (Exception ignored) { }
+
+        // Legacy manufacturer-specific record: 27 bytes after the company identifier.
         try {
             SparseArray<byte[]> manufacturer = record.getManufacturerSpecificData();
             if (manufacturer == null) return;
             for (int i = 0; i < manufacturer.size(); i++) {
                 int companyId = manufacturer.keyAt(i);
                 byte[] data = manufacturer.valueAt(i);
-                if (companyId < 0x5A00 || companyId > 0x5CFF || data == null || data.length < 27) continue;
+                if (companyId < 0x5A00 || companyId > 0x5CFF || data == null || data.length != 27) continue;
+                int parsedProduct = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
+                if (parsedProduct == 0) continue;
                 bleVersion = data[1] & 0xFF;
-                controllerProductId = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
+                controllerProductId = parsedProduct;
                 ledVersion = data[11] & 0xFF;
                 productIdFromAdvert = true;
                 return;
