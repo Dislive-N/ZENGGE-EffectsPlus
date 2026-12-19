@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
                         "Ниже показаны все BLE-устройства поблизости. Ищи адрес 08:65:F0:BE:3F:54.", false);
             }
             updateResultList();
-            if (scanButton != null) scanButton.setText("Повторить поиск");
+            updateDeviceButton();
         }
     };
 
@@ -562,11 +562,11 @@ public class MainActivity extends Activity {
         } catch (SecurityException e) {
             scanning = false;
             setConnectionStatus("Нет разрешения Bluetooth", "Разреши доступ к устройствам поблизости в настройках Android.", false);
-            if (scanButton != null) scanButton.setText("Повторить поиск");
+            updateDeviceButton();
         } catch (Exception e) {
             scanning = false;
             setConnectionStatus("Не удалось запустить BLE-поиск", e.getClass().getSimpleName() + ": " + safeMessage(e), false);
-            if (scanButton != null) scanButton.setText("Повторить поиск");
+            updateDeviceButton();
         }
     }
 
