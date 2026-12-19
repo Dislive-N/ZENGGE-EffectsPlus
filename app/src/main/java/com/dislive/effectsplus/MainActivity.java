@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.BluetoothManager;
@@ -26,6 +27,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelUuid;
+import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -69,15 +72,26 @@ public class MainActivity extends Activity {
     private boolean connectKnownMacAfterPermission = false;
     private boolean scanning = false;
     private boolean targetFound = false;
+    private static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+    // Firmware string shown by the original app contains 00AD for controller 3F54.
+    // Manufacturer/service advertisement data overrides this fallback when scanned.
+    private int controllerProductId = 0x00AD;
+    private boolean productIdFromAdvert = false;
+    private int bleVersion = -1;
+    private int ledVersion = -1;
+    private int negotiatedMtu = 23;
+    private boolean notificationsReady = false;
     private BluetoothGattCharacteristic writeCharacteristic;
+    private BluetoothGattCharacteristic notifyCharacteristic;
     private final List<byte[]> pendingBleFrames = new ArrayList<>();
     private boolean commandWritePending = false;
     private byte[] activeWriteFrame;
     private int transportSequence = 1;
-    private int selectedEffectId = -1;
+    private int selectedEffectId = 1;
     private int effectSpeed = 50;
     private int effectBrightness = 100;
     private TextView effectStatus;
+    private TextView effectIdLabel;
 
     private LinearLayout content;
     private LinearLayout tabs;
@@ -204,6 +218,12 @@ public class MainActivity extends Activity {
         addDivider(infoCard);
         addInfoRow(infoCard, "Версия прошивки", "80.00AD.1F.0D,V10");
         addDivider(infoCard);
+        addInfoRow(infoCard, "Модель протокола", String.format(Locale.ROOT,
+                "0x%04X%s", controllerProductId, productIdFromAdvert ? " · из BLE-рекламы" : " · по данным прошивки"));
+        addDivider(infoCard);
+        addInfoRow(infoCard, "Версия BLE / LED", (bleVersion < 0 ? "не считана" : String.valueOf(bleVersion))
+                + " / " + (ledVersion < 0 ? "не считана" : String.valueOf(ledVersion)));
+        addDivider(infoCard);
         addInfoRow(infoCard, "MAC-адрес", "08:65:F0:BE:3F:54");
         content.addView(infoCard);
 
@@ -284,67 +304,54 @@ public class MainActivity extends Activity {
     }
 
     private void showDiyPage() {
-        addSection("DIY — эффекты контроллера");
+        addSection("Встроенные эффекты Symphony");
         TextView intro = text(
-                "Нажми на эффект — команда отправится на ленту. Скорость и яркость можно менять ниже. " +
-                "Первые 18 номеров входят в стандартный диапазон встроенных эффектов; последние 5 — дополнительные номера, их поддержку нужно проверить на этом контроллере.",
+                "Для модели 0x00AD используется встроенная команда 0x42. Выбери номер эффекта 1–100, " +
+                "скорость и яркость, затем нажми «Применить».",
                 12, MUTED, false);
         intro.setPadding(dp(2), 0, dp(2), dp(12));
         content.addView(intro);
 
         LinearLayout settings = card();
-        settings.addView(text("Параметры эффекта", 15, TEXT, true));
+        settings.addView(text("Номер эффекта", 15, TEXT, true));
+        effectIdLabel = text("Эффект " + selectedEffectId + " из 100", 14, MUTED, false);
+        effectIdLabel.setPadding(0, dp(6), 0, dp(4));
+        settings.addView(effectIdLabel);
+        SeekBar effectPicker = new SeekBar(this);
+        effectPicker.setMax(99);
+        effectPicker.setProgress(Math.max(0, Math.min(99, selectedEffectId - 1)));
+        effectPicker.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                selectedEffectId = progress + 1;
+                effectIdLabel.setText("Эффект " + selectedEffectId + " из 100");
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) { }
+            @Override public void onStopTrackingTouch(SeekBar bar) { }
+        });
+        settings.addView(effectPicker);
         addEffectSlider(settings, "Скорость", 50, true);
         addEffectSlider(settings, "Яркость", 100, false);
+
         effectStatus = text(
                 gattConnected && writeCharacteristic != null
-                        ? "Контроллер готов принимать команды."
+                        ? "BLE-соединение есть. Можно отправить эффект."
                         : "Сначала подключись к контроллеру во вкладке «Устройство».",
                 12, gattConnected && writeCharacteristic != null ? 0xFF35C77A : 0xFFFFC078, false);
         effectStatus.setPadding(0, dp(8), 0, dp(2));
         settings.addView(effectStatus);
         content.addView(settings);
 
-        String[] modes = {
-                "Волна", "Метеор", "Стример", "Строительные блоки",
-                "Проточная вода", "Гнаться", "Скачки", "Цикл",
-                "Дышать", "Прыжок", "Строб", "Звёзды мерцают",
-                "Звёзды подмигивают", "Предупреждение", "Столкновение",
-                "Фейерверк", "Комета", "Градиентный метеор", "Вулкан",
-                "Сверхсветовая", "Радужный мост", "Градиент наложения",
-                "Статический градиент"
-        };
+        Button send = primaryButton("Применить эффект " + selectedEffectId);
+        send.setOnClickListener(v -> applySelectedEffect());
+        content.addView(send, fullWidthParams(dp(52)));
 
-        addSection("Выбери режим");
-        LinearLayout list = card();
-        for (int i = 0; i < modes.length; i++) {
-            final int effectId = i;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.VERTICAL);
-            item.setPadding(dp(4), dp(10), dp(4), dp(10));
-            item.addView(text(modes[i], 15, TEXT, true));
-            item.addView(text(effectId >= 18
-                    ? "Дополнительный ID " + effectId + " · экспериментальный"
-                    : "Эффект " + effectId, 11,
-                    effectId >= 18 ? 0xFFFFC078 : MUTED, false));
-            item.setOnClickListener(v -> {
-                selectedEffectId = effectId;
-                for (int j = 0; j < list.getChildCount(); j++) {
-                    View child = list.getChildAt(j);
-                    if (child instanceof LinearLayout) {
-                        child.setBackgroundColor(child == item ? 0x332196F3 : Color.TRANSPARENT);
-                    }
-                }
-                applySelectedEffect();
-            });
-            list.addView(item);
-            if (i < modes.length - 1) addDivider(list);
-        }
-        content.addView(list);
-
-        Button sendAgain = primaryButton("Повторить выбранный эффект");
-        sendAgain.setOnClickListener(v -> applySelectedEffect());
-        content.addView(sendAgain, fullWidthParams(dp(50)));
+        TextView note = text(
+                "В этой версии используется встроенный набор Symphony 1–100. Именованные DIY-шаблоны " +
+                "(«Волна», «Метеор», «Стример» и другие) — отдельная функция оригинального приложения; " +
+                "их кадровый формат ещё не восстановлен и здесь не подменяется случайными номерами.",
+                12, 0xFFFFC078, false);
+        note.setPadding(dp(2), dp(12), dp(2), dp(4));
+        content.addView(note);
     }
 
     private void addEffectSlider(LinearLayout parent, String labelText, int initial, boolean speed) {
@@ -356,7 +363,6 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(value);
         parent.addView(header);
-
         SeekBar seek = new SeekBar(this);
         seek.setMax(100);
         seek.setProgress(initial);
@@ -368,49 +374,81 @@ public class MainActivity extends Activity {
             }
             @Override public void onStartTrackingTouch(SeekBar bar) { }
             @Override public void onStopTrackingTouch(SeekBar bar) {
-                if (selectedEffectId >= 0) applySelectedEffect();
+                if (selectedEffectId >= 1 && gattConnected && writeCharacteristic != null) {
+                    applySelectedEffect();
+                }
             }
         });
         parent.addView(seek);
     }
 
     private void applySelectedEffect() {
-        if (selectedEffectId < 0) {
-            setEffectStatus("Сначала выбери эффект.", false);
+        if (selectedEffectId < 1 || selectedEffectId > 100) {
+            setEffectStatus("Номер эффекта должен быть от 1 до 100.", true);
             return;
         }
         if (!gattConnected || bluetoothGatt == null || writeCharacteristic == null) {
-            setEffectStatus("Нет готового BLE-подключения. Открой вкладку «Устройство» и подключись.", false);
+            setEffectStatus("Нет готового BLE-подключения. Открой вкладку «Устройство» и подключись.", true);
             return;
         }
-
-        // ZG BLE UpperTransport command 0x0A wrapping the E0/02 effect payload.
-        byte[] payload = new byte[] {
-                (byte) 0xE0, 0x02, 0x00, (byte) selectedEffectId,
-                (byte) effectSpeed, (byte) effectBrightness
-        };
-        pendingBleFrames.add(encodeUpperTransport(payload));
-        setEffectStatus("Отправляю эффект " + selectedEffectId + " · скорость " +
-                effectSpeed + "% · яркость " + effectBrightness + "%…", true);
+        if (controllerProductId < 0xA2 || controllerProductId > 0xAD) {
+            setEffectStatus("Команда 0x42 предназначена для Symphony 0xA2–0xAD. Обнаружен 0x"
+                    + String.format(Locale.ROOT, "%04X", controllerProductId) + ".", true);
+            return;
+        }
+        byte[] rawCommand = buildSymphonyEffectCommand(selectedEffectId, effectSpeed, effectBrightness);
+        pendingBleFrames.add(encodeUpperTransport(rawCommand, 0x0B));
+        setEffectStatus("Подготовлена команда: " + bytesToHex(rawCommand) + ". Отправляю…", true);
         drainBleCommandQueue();
     }
 
-    private byte[] encodeUpperTransport(byte[] payload) {
-        byte[] body = new byte[payload.length + 1];
-        body[0] = 0x0A;
-        System.arraycopy(payload, 0, body, 1, payload.length);
+    private byte[] buildSymphonyEffectCommand(int effectId, int speed, int brightness) {
+        byte[] command = new byte[] {
+                0x42,
+                (byte) effectId,
+                (byte) Math.max(0, Math.min(100, speed)),
+                (byte) Math.max(1, Math.min(100, brightness)),
+                0x00
+        };
+        int checksum = 0;
+        for (int i = 0; i < command.length - 1; i++) {
+            checksum = (checksum + (command[i] & 0xFF)) & 0xFF;
+        }
+        command[command.length - 1] = (byte) checksum;
+        return command;
+    }
 
-        byte[] packet = new byte[7 + body.length];
-        packet[0] = 0x00;
+    private byte[] encodeUpperTransport(byte[] payload, int commandId) {
+        int version = bleVersion >= 8 ? 1 : 0;
+        int headerLength = version == 1 ? 9 : 8;
+        int bodyLength = payload.length + 1;
+        byte[] packet = new byte[headerLength + payload.length];
+        packet[0] = (byte) version;
         packet[1] = (byte) (transportSequence & 0xFF);
         transportSequence = (transportSequence + 1) & 0xFF;
         packet[2] = (byte) 0x80;
         packet[3] = 0x00;
         packet[4] = (byte) ((payload.length >>> 8) & 0xFF);
         packet[5] = (byte) (payload.length & 0xFF);
-        packet[6] = (byte) body.length;
-        System.arraycopy(body, 0, packet, 7, body.length);
+        if (version == 1) {
+            packet[6] = (byte) ((bodyLength >>> 8) & 0xFF);
+            packet[7] = (byte) (bodyLength & 0xFF);
+            packet[8] = (byte) commandId;
+        } else {
+            packet[6] = (byte) bodyLength;
+            packet[7] = (byte) commandId;
+        }
+        System.arraycopy(payload, 0, packet, headerLength, payload.length);
         return packet;
+    }
+
+    private String bytesToHex(byte[] bytes) {
+        StringBuilder builder = new StringBuilder();
+        for (byte value : bytes) {
+            if (builder.length() > 0) builder.append(' ');
+            builder.append(String.format(Locale.ROOT, "%02X", value & 0xFF));
+        }
+        return builder.toString();
     }
 
     private void drainBleCommandQueue() {
@@ -419,15 +457,15 @@ public class MainActivity extends Activity {
 
         byte[] frame = pendingBleFrames.remove(0);
         int properties = writeCharacteristic.getProperties();
-        int writeType = (properties & BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
-                ? BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                : BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
         if ((properties & (BluetoothGattCharacteristic.PROPERTY_WRITE
                 | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) == 0) {
-            setEffectStatus("FF01 не поддерживает запись команд.", false);
+            setEffectStatus("FF01 не поддерживает запись команд.", true);
             pendingBleFrames.clear();
             return;
         }
+        int writeType = (properties & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+                ? BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
 
         activeWriteFrame = frame;
         boolean started;
@@ -442,16 +480,16 @@ public class MainActivity extends Activity {
             }
         } catch (SecurityException e) {
             started = false;
-            setEffectStatus("Нет разрешения Bluetooth для отправки команды.", false);
+            setEffectStatus("Нет разрешения Bluetooth для отправки команды.", true);
         } catch (Exception e) {
             started = false;
-            setEffectStatus("Ошибка отправки: " + safeMessage(e), false);
+            setEffectStatus("Ошибка отправки: " + safeMessage(e), true);
         }
 
         if (!started) {
             activeWriteFrame = null;
             commandWritePending = false;
-            setEffectStatus("Android не принял BLE-команду. Повтори отправку.", false);
+            setEffectStatus("Android не принял BLE-команду. Повтори отправку.", true);
             return;
         }
 
@@ -461,9 +499,10 @@ public class MainActivity extends Activity {
                 if (commandWritePending && activeWriteFrame == frame) {
                     commandWritePending = false;
                     activeWriteFrame = null;
+                    setEffectStatus("BLE-запись выполнена. Реакцию ленты нужно подтвердить визуально.", false);
                     drainBleCommandQueue();
                 }
-            }, 140);
+            }, 180);
         }
     }
 
@@ -473,7 +512,6 @@ public class MainActivity extends Activity {
             effectStatus.setTextColor(warning ? 0xFFFFC078 : 0xFF35C77A);
         }
     }
-
 
     private String deviceActionText() {
         if (scanning) return "Остановить поиск";
@@ -571,12 +609,13 @@ public class MainActivity extends Activity {
                 try { gatt.close(); } catch (Exception ignored) { }
                 return;
             }
-
             runOnUiThread(() -> {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     connecting = false;
                     gattConnected = false;
                     writeCharacteristic = null;
+                    notifyCharacteristic = null;
+                    notificationsReady = false;
                     pendingBleFrames.clear();
                     commandWritePending = false;
                     activeWriteFrame = null;
@@ -587,27 +626,23 @@ public class MainActivity extends Activity {
                     updateDeviceButton();
                     return;
                 }
-
                 if (newState == BluetoothGatt.STATE_CONNECTED) {
                     connecting = false;
                     gattConnected = true;
                     setConnectionStatus("Соединение установлено",
-                            "Проверяю BLE-службы контроллера 3F54…", true);
+                            "Запрашиваю BLE-профиль контроллера 3F54…", true);
                     updateDeviceButton();
                     boolean started;
-                    try {
-                        started = gatt.discoverServices();
-                    } catch (SecurityException e) {
-                        started = false;
-                    }
-                    if (!started) {
-                        setConnectionStatus("Не удалось запросить службы",
-                                "Соединение есть, но Android не запустил обнаружение GATT-служб.", false);
-                    }
+                    try { started = gatt.discoverServices(); }
+                    catch (SecurityException e) { started = false; }
+                    if (!started) setConnectionStatus("Не удалось запросить службы",
+                            "Соединение есть, но Android не запустил обнаружение GATT-служб.", false);
                 } else if (newState == BluetoothGatt.STATE_DISCONNECTED) {
                     connecting = false;
                     gattConnected = false;
                     writeCharacteristic = null;
+                    notifyCharacteristic = null;
+                    notificationsReady = false;
                     pendingBleFrames.clear();
                     commandWritePending = false;
                     activeWriteFrame = null;
@@ -629,33 +664,82 @@ public class MainActivity extends Activity {
                             "Код GATT: " + status + ". Соединение есть, но профиль не прочитан.", false);
                     return;
                 }
-
                 BluetoothGattService service = gatt.getService(ZENGGE_SERVICE_UUID);
                 if (service == null) {
                     setConnectionStatus("Устройство подключено, служба не найдена",
-                            "Связь BLE есть, но служба FFFF отсутствует. Проверь профиль контроллера.", false);
+                            "Связь BLE есть, но служба FFFF отсутствует.", false);
                     return;
                 }
-
-                BluetoothGattCharacteristic writeChar = service.getCharacteristic(ZENGGE_WRITE_UUID);
-                BluetoothGattCharacteristic readChar = service.getCharacteristic(ZENGGE_READ_UUID);
-                writeCharacteristic = writeChar;
-                String writeInfo = writeChar == null
-                        ? "FF01 не найдена"
-                        : "FF01: " + characteristicProperties(writeChar.getProperties());
-                String readInfo = readChar == null
-                        ? "FF02 не найдена"
-                        : "FF02: " + characteristicProperties(readChar.getProperties());
-
-                if (writeChar != null
-                        && (writeChar.getProperties() & (BluetoothGattCharacteristic.PROPERTY_WRITE
-                        | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) != 0) {
-                    setConnectionStatus("Контроллер 3F54 подключён",
-                            "BLE готов к отправке команд. " + writeInfo + "; " + readInfo, true);
-                } else {
-                    setConnectionStatus("Контроллер подключён, профиль неполный",
-                            "Служба FFFF найдена, но FF01 отсутствует. " + writeInfo + "; " + readInfo, false);
+                writeCharacteristic = service.getCharacteristic(ZENGGE_WRITE_UUID);
+                notifyCharacteristic = service.getCharacteristic(ZENGGE_READ_UUID);
+                if (writeCharacteristic == null) {
+                    setConnectionStatus("Профиль неполный",
+                            "Служба FFFF найдена, но характеристика записи FF01 отсутствует.", false);
+                    return;
                 }
+                int props = writeCharacteristic.getProperties();
+                if ((props & (BluetoothGattCharacteristic.PROPERTY_WRITE
+                        | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)) == 0) {
+                    setConnectionStatus("FF01 не поддерживает запись",
+                            "У характеристики FF01 нет свойства записи.", false);
+                    return;
+                }
+                int requestedMtu = bleVersion >= 8 ? 512 : 186;
+                setConnectionStatus("BLE-служба найдена",
+                        "FF01 готова. Запрашиваю MTU " + requestedMtu
+                                + (bleVersion >= 8 ? " (BLE v8+)." : " (BLE v0)."), true);
+                try {
+                    if (!gatt.requestMtu(requestedMtu)) enableNotifications(gatt);
+                } catch (SecurityException e) {
+                    enableNotifications(gatt);
+                } catch (Exception e) {
+                    enableNotifications(gatt);
+                }
+            });
+        }
+
+        @Override
+        public void onMtuChanged(BluetoothGatt gatt, int mtu, int status) {
+            if (gatt != bluetoothGatt) return;
+            runOnUiThread(() -> {
+                if (status == BluetoothGatt.GATT_SUCCESS) negotiatedMtu = mtu;
+                else negotiatedMtu = 23;
+                enableNotifications(gatt);
+            });
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
+            if (gatt != bluetoothGatt || !CCCD_UUID.equals(descriptor.getUuid())) return;
+            runOnUiThread(() -> {
+                notificationsReady = status == BluetoothGatt.GATT_SUCCESS;
+                setConnectionStatus(
+                        notificationsReady ? "Контроллер 3F54 подключён" : "Контроллер подключён без уведомлений",
+                        "FF01 запись доступна · MTU " + negotiatedMtu
+                                + (notificationsReady ? " · FF02 уведомления включены." : " · FF02 не удалось включить."),
+                        notificationsReady);
+                updateDeviceButton();
+            });
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) {
+            if (gatt != bluetoothGatt || !ZENGGE_READ_UUID.equals(characteristic.getUuid())) return;
+            byte[] value = characteristic.getValue();
+            if (value != null) {
+                String received = bytesToHex(value);
+                runOnUiThread(() -> {
+                    if (effectStatus != null) setEffectStatus("Ответ FF02: " + received, false);
+                });
+            }
+        }
+
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, byte[] value) {
+            if (gatt != bluetoothGatt || !ZENGGE_READ_UUID.equals(characteristic.getUuid()) || value == null) return;
+            String received = bytesToHex(value);
+            runOnUiThread(() -> {
+                if (effectStatus != null) setEffectStatus("Ответ FF02: " + received, false);
             });
         }
 
@@ -668,14 +752,76 @@ public class MainActivity extends Activity {
                 activeWriteFrame = null;
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     pendingBleFrames.clear();
-                    setEffectStatus("Контроллер отклонил команду записи (GATT " + status + ").", false);
+                    setEffectStatus("Ошибка записи FF01 (GATT " + status + ").", true);
                     return;
                 }
-                setEffectStatus("Команда отправлена контроллеру.", false);
+                setEffectStatus("Android подтвердил запись FF01. Реакцию ленты нужно подтвердить визуально.", false);
                 handler.postDelayed(MainActivity.this::drainBleCommandQueue, 70);
             });
         }
     };
+
+    private void enableNotifications(BluetoothGatt gatt) {
+        if (gatt != bluetoothGatt) return;
+        BluetoothGattService service = gatt.getService(ZENGGE_SERVICE_UUID);
+        if (service == null) return;
+        if (notifyCharacteristic == null) notifyCharacteristic = service.getCharacteristic(ZENGGE_READ_UUID);
+        if (notifyCharacteristic == null) {
+            notificationsReady = false;
+            setConnectionStatus("Контроллер подключён",
+                    "FF01 запись готова · MTU " + negotiatedMtu + " · FF02 не найдена.", true);
+            updateDeviceButton();
+            return;
+        }
+        int properties = notifyCharacteristic.getProperties();
+        boolean canNotify = (properties & BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0;
+        boolean canIndicate = (properties & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
+        if (!canNotify && !canIndicate) {
+            notificationsReady = false;
+            setConnectionStatus("Контроллер подключён",
+                    "FF01 запись готова · MTU " + negotiatedMtu + " · FF02 без Notify/Indicate.", true);
+            updateDeviceButton();
+            return;
+        }
+        try {
+            if (!gatt.setCharacteristicNotification(notifyCharacteristic, true)) {
+                notificationsReady = false;
+                setConnectionStatus("Уведомления FF02 не включены",
+                        "Запись FF01 доступна, MTU " + negotiatedMtu + ".", false);
+                return;
+            }
+            BluetoothGattDescriptor descriptor = notifyCharacteristic.getDescriptor(CCCD_UUID);
+            if (descriptor == null) {
+                notificationsReady = false;
+                setConnectionStatus("Уведомления FF02 недоступны",
+                        "CCCD не найден. Запись команд FF01 остаётся доступной.", false);
+                return;
+            }
+            byte[] value = canNotify
+                    ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
+            boolean started;
+            if (Build.VERSION.SDK_INT >= 33) {
+                started = gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS;
+            } else {
+                descriptor.setValue(value);
+                started = gatt.writeDescriptor(descriptor);
+            }
+            if (!started) {
+                notificationsReady = false;
+                setConnectionStatus("Не удалось включить FF02",
+                        "Запись FF01 доступна. MTU " + negotiatedMtu + ".", false);
+            }
+        } catch (SecurityException e) {
+            notificationsReady = false;
+            setConnectionStatus("Нет разрешения Bluetooth",
+                    "Разреши доступ к устройствам поблизости.", false);
+        } catch (Exception e) {
+            notificationsReady = false;
+            setConnectionStatus("Ошибка настройки FF02", safeMessage(e), false);
+        }
+        updateDeviceButton();
+    }
 
     private String characteristicProperties(int properties) {
         List<String> names = new ArrayList<>();
@@ -707,6 +853,8 @@ public class MainActivity extends Activity {
 
     private void closeGattQuietly() {
         writeCharacteristic = null;
+        notifyCharacteristic = null;
+        notificationsReady = false;
         pendingBleFrames.clear();
         commandWritePending = false;
         activeWriteFrame = null;
@@ -836,6 +984,42 @@ public class MainActivity extends Activity {
         }
     };
 
+    private void readControllerAdvertisement(ScanRecord record) {
+        if (record == null) return;
+        try {
+            Map<ParcelUuid, byte[]> serviceData = record.getServiceData();
+            if (serviceData != null) {
+                for (Map.Entry<ParcelUuid, byte[]> entry : serviceData.entrySet()) {
+                    String uuid = entry.getKey().getUuid().toString().toUpperCase(Locale.ROOT);
+                    if (!(uuid.startsWith("00005A") || uuid.startsWith("00005B")
+                            || uuid.startsWith("00005C"))) continue;
+                    byte[] data = entry.getValue();
+                    if (data != null && data.length == 14) {
+                        bleVersion = data[1] & 0xFF;
+                        controllerProductId = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
+                        ledVersion = data[11] & 0xFF;
+                        productIdFromAdvert = true;
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        try {
+            SparseArray<byte[]> manufacturer = record.getManufacturerSpecificData();
+            if (manufacturer == null) return;
+            for (int i = 0; i < manufacturer.size(); i++) {
+                int companyId = manufacturer.keyAt(i);
+                byte[] data = manufacturer.valueAt(i);
+                if (companyId < 0x5A00 || companyId > 0x5CFF || data == null || data.length < 27) continue;
+                bleVersion = data[1] & 0xFF;
+                controllerProductId = ((data[8] & 0xFF) << 8) | (data[9] & 0xFF);
+                ledVersion = data[11] & 0xFF;
+                productIdFromAdvert = true;
+                return;
+            }
+        } catch (Exception ignored) { }
+    }
+
     private void handleScanResult(ScanResult result) {
         String address = "неизвестный адрес";
         String name = null;
@@ -845,6 +1029,7 @@ public class MainActivity extends Activity {
         } catch (SecurityException ignored) { }
 
         ScanRecord record = result.getScanRecord();
+        readControllerAdvertisement(record);
         if (record != null && (name == null || name.trim().isEmpty())) name = record.getDeviceName();
         if (name == null || name.trim().isEmpty()) name = "Без имени";
         String normalized = address.replace(":", "").replace("-", "").toUpperCase(Locale.ROOT);
