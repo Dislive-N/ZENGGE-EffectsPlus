@@ -10,8 +10,8 @@ android {
         applicationId = "com.dislive.effectsplus"
         minSdk = 23
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.2.15"
+        versionCode = 18
+        versionName = "0.2.16"
     }
 
     signingConfigs {
