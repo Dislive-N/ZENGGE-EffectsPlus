@@ -1163,7 +1163,7 @@ public class MainActivity extends Activity {
                         break;
                     case 19: // Volcano
                         level = Math.max(0.06f, (float)Math.exp(-Math.abs(position - 7.5f) /
-                                (1.3f + 2.3f * (0.5f + 0.5f * (float)Math.sin(time * rate))));
+                                (1.3f + 2.3f * (0.5f + 0.5f * (float)Math.sin(time * rate)))));
                         color = blend(backgroundColor, paletteAt(position / 5), level);
                         break;
                     case 20: // Faster light
