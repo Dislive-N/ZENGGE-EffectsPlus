@@ -427,9 +427,15 @@ public class MainActivity extends Activity {
         content.addView(text("Предпросмотр — имитация; физический оттенок зависит от калибровки самой ленты.", 12, MUTED, false));
     }
 
+    private boolean isIotbtController() {
+        return controllerBleName.trim().toUpperCase(Locale.ROOT).startsWith("IOTBT");
+    }
+
     private boolean usesClassicModeLibrary() {
-        return controllerProductId == 0x00AD
-                && !controllerBleName.trim().toUpperCase(Locale.ROOT).startsWith("IOTBT");
+        // Keep the carousel editor available after connection as well.
+        // IOTBT devices expose only the E1 01 built-in effects category;
+        // the 0x42/0x41 factory and colour commands remain hidden for them.
+        return controllerProductId == 0x00AD;
     }
 
 
@@ -446,32 +452,43 @@ public class MainActivity extends Activity {
         content.addView(previewCard);
 
         addSection("Библиотека эффектов");
+        boolean iotbtController = isIotbtController();
+        if (iotbtController) classicCategory = 2;
         LinearLayout categories = new LinearLayout(this);
         categories.setOrientation(LinearLayout.HORIZONTAL);
         Button dynamic = primaryButton("Обычные");
         Button colored = primaryButton("Цветовые");
         Button nativeModes = primaryButton("Встроенные");
-        Button[] categoryButtons = {dynamic, colored, nativeModes};
+        Button[] categoryButtons = iotbtController
+                ? new Button[]{nativeModes}
+                : new Button[]{dynamic, colored, nativeModes};
         for (int i = 0; i < categoryButtons.length; i++) {
-            final int category = i;
+            final int category = iotbtController ? 2 : i;
             Button categoryButton = categoryButtons[i];
             categoryButton.setTextSize(11);
             categoryButton.setAlpha(classicCategory == category ? 1f : 0.55f);
             LinearLayout.LayoutParams categoryParams =
-                    new LinearLayout.LayoutParams(0, dp(46), 1f);
+                    new LinearLayout.LayoutParams(0, dp(46), iotbtController ? 3f : 1f);
             categoryParams.setMargins(dp(2), 0, dp(2), 0);
             categories.addView(categoryButton, categoryParams);
             categoryButton.setOnClickListener(v -> {
                 if (dynamicProgramRunning) stopDynamicProgram(false);
                 classicCategory = category;
                 for (int j = 0; j < categoryButtons.length; j++) {
-                    categoryButtons[j].setAlpha(j == category ? 1f : 0.55f);
+                    categoryButtons[j].setAlpha(iotbtController || j == category ? 1f : 0.55f);
                 }
                 refreshClassicCarousel();
                 refreshClassicControls();
             });
         }
         content.addView(categories);
+        if (iotbtController) {
+            TextView profileHint = text(
+                    "Профиль IOTBT: доступны встроенные эффекты E1 01. Заводские режимы 0x42 и цветовые режимы 0x41 для этого имени контроллера скрыты.",
+                    11, MUTED, false);
+            profileHint.setPadding(dp(2), dp(6), dp(2), 0);
+            content.addView(profileHint);
+        }
 
         LinearLayout selector = new LinearLayout(this);
         selector.setGravity(Gravity.CENTER_VERTICAL);
