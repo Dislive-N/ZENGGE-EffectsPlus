@@ -380,10 +380,8 @@ public class MainActivity extends Activity {
                 12, gattConnected ? 0xFF35C77A : 0xFFFFC078, false);
         panel.addView(effectStatus);
         Button apply = primaryButton("Применить цвет к ленте");
-        apply.setOnClickListener(v -> {
-            selectedEffectId = 101;
-            applySelectedEffectWithPalette(101, new int[]{customPalette[0]});
-        });
+        apply.setOnClickListener(v ->
+                applySelectedEffectWithPalette(101, new int[]{customPalette[0]}));
         panel.addView(apply, fullWidthParams(dp(48)));
         content.addView(panel);
 
