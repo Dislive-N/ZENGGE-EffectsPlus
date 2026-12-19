@@ -543,6 +543,7 @@ public class MainActivity extends Activity {
             }
             foundDevices.clear();
             targetFound = false;
+            targetDevice = null;
             scanning = true;
             if (scanButton != null) scanButton.setText("Остановить поиск");
             setConnectionStatus("Идёт поиск устройств…", "Сканирование BLE в режиме повышенной чувствительности.", false);
@@ -584,7 +585,7 @@ public class MainActivity extends Activity {
                 handler.removeCallbacks(stopScanTask);
                 setConnectionStatus("Ошибка BLE-сканирования",
                         scanErrorText(errorCode) + " (код " + errorCode + ")", false);
-                if (scanButton != null) scanButton.setText("Повторить поиск");
+                updateDeviceButton();
             });
         }
     };
@@ -611,7 +612,10 @@ public class MainActivity extends Activity {
             foundDevices.put(finalAddress, finalLabel);
             if (isTarget) {
                 targetFound = true;
-                setConnectionStatus("Контроллер найден", "Обнаружен контроллер 3F54. Для управления нужно подключение.", true);
+                targetDevice = result.getDevice();
+                stopBleScan();
+                setConnectionStatus("Контроллер найден", "Обнаружен 3F54. Нажми «Подключиться».", true);
+                updateDeviceButton();
             } else if (scanning && !targetFound) {
                 setConnectionStatus("Идёт поиск… найдено: " + foundDevices.size(),
                         "Проверяю адрес контроллера 08:65:F0:BE:3F:54.", false);
@@ -628,7 +632,7 @@ public class MainActivity extends Activity {
             catch (Exception ignored) { }
         }
         scanning = false;
-        if (scanButton != null) scanButton.setText("Повторить поиск");
+        updateDeviceButton();
     }
 
     private void updateResultList() {
@@ -768,14 +772,25 @@ public class MainActivity extends Activity {
             for (int result : grantResults) {
                 if (result != PackageManager.PERMISSION_GRANTED) granted = false;
             }
-            if (granted) beginBleScan();
-            else setConnectionStatus("Нет разрешения", "Разреши Bluetooth / Устройства поблизости в настройках приложения.", false);
+            if (connectAfterPermission) {
+                connectAfterPermission = false;
+                if (granted) connectToTarget();
+                else setConnectionStatus("Нет разрешения",
+                        "Разреши доступ к устройствам поблизости для подключения.", false);
+                updateDeviceButton();
+            } else if (granted) {
+                beginBleScan();
+            } else {
+                setConnectionStatus("Нет разрешения",
+                        "Разреши Bluetooth / Устройства поблизости в настройках приложения.", false);
+            }
         }
     }
 
     @Override
     protected void onDestroy() {
         stopBleScan();
+        closeGattQuietly();
         super.onDestroy();
     }
 }
