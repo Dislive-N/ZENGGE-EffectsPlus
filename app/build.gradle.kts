@@ -17,6 +17,7 @@ android {
     signingConfigs {
         create("release") {
             storeFile = file("zengge-release.jks")
+            storeType = "PKCS12"
             storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
             keyAlias = "zengge-effectsplus"
             keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
