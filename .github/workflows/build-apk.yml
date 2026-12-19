@@ -35,29 +35,30 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.11.apk
+          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.12.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZENGGE-EffectsPlus-v0.2.11
-          path: ZENGGE-EffectsPlus-v0.2.11.apk
+          name: ZENGGE-EffectsPlus-v0.2.12
+          path: ZENGGE-EffectsPlus-v0.2.12.apk
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.11
-          name: ZENGGE Effects+ v0.2.11
+          tag_name: v0.2.12
+          name: ZENGGE Effects+ v0.2.12
           body: |
-            Добавлен выбор RGB-цветов и применение одиночного цвета к ленте.
-            В DIY добавлен редактор шестицветной палитры для 23 режимов Symphony.
-            Свои эффекты можно называть и сохранять на телефоне, затем повторно применять.
-            Добавлена отдельная вкладка «Лента» рядом с «Устройство» с параметрами контроллера и BLE.
-            Неизвестные аппаратные параметры (число LED и IC) отмечаются как не определённые, без выдуманных значений.
+            Исправлена RGB-кодировка E1 01: передаются упакованные hue+saturation+value.
+            Добавлен анимированный предпросмотр светодиодной ленты для выбранного режима и цвета.
+            Добавлены дополнительные модели эффектов 23, 24, 48–50 и 60–77 (экспериментальные для этой прошивки), а также статическая заливка 102.
+            Параметры зависят от режима: скорость, яркость, направление и плотность показываются только там, где применимы.
+            Исправлена устойчивость переключения экранов: ошибки открытия больше не оставляют пустой экран.
+            Свои эффекты сохраняют скорость, яркость, плотность, направление и палитру.
             Сохранены BLE-команды, иконка и постоянная подпись.
-            Имя файла: ZENGGE-EffectsPlus-v0.2.11.apk
+            Имя файла: ZENGGE-EffectsPlus-v0.2.12.apk
           draft: false
           prerelease: false
-          files: ZENGGE-EffectsPlus-v0.2.11.apk
+          files: ZENGGE-EffectsPlus-v0.2.12.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
