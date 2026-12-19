@@ -197,10 +197,17 @@ public class MainActivity extends Activity {
         content.addView(infoCard);
 
         addSection("Подключение");
-        scanButton = primaryButton(scanning ? "Поиск устройств…" : "Найти контроллер");
+        scanButton = primaryButton(deviceActionText());
         scanButton.setOnClickListener(v -> {
-            if (scanning) stopBleScan();
-            else beginBleScan();
+            if (scanning) {
+                stopBleScan();
+            } else if (connecting || gattConnected) {
+                disconnectGatt();
+            } else if (targetFound && targetDevice != null) {
+                connectToTarget();
+            } else {
+                beginBleScan();
+            }
         });
         content.addView(scanButton, fullWidthParams(dp(52)));
         TextView scanHint = text("Поиск идёт до 25 секунд. Приложение показывает все найденные BLE-устройства, даже если у них нет имени.", 12, MUTED, false);
