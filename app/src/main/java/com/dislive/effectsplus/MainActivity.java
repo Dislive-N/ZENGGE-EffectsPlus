@@ -284,13 +284,6 @@ public class MainActivity extends Activity {
             setConnectionStatus("Bluetooth недоступен", "Телефон не поддерживает Bluetooth.", false);
             return;
         }
-        if (!adapter.isEnabled()) {
-            setConnectionStatus("Bluetooth выключен", "Включи Bluetooth и нажми поиск ещё раз.", false);
-            try { startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); }
-            catch (Exception ignored) { }
-            return;
-        }
-
         if (Build.VERSION.SDK_INT >= 31) {
             List<String> missing = new ArrayList<>();
             if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED)
@@ -303,6 +296,20 @@ public class MainActivity extends Activity {
             }
         } else if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQUEST_BLUETOOTH);
+            return;
+        }
+
+        // On Android 12+ even checking BluetoothAdapter.isEnabled() requires
+        // BLUETOOTH_CONNECT, so do not touch the adapter state before permissions.
+        try {
+            if (!adapter.isEnabled()) {
+                setConnectionStatus("Bluetooth выключен", "Включи Bluetooth и нажми поиск ещё раз.", false);
+                try { startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)); }
+                catch (Exception ignored) { }
+                return;
+            }
+        } catch (SecurityException e) {
+            setConnectionStatus("Нет разрешения Bluetooth", "Разреши доступ к устройствам поблизости и повтори поиск.", false);
             return;
         }
 
@@ -329,8 +336,8 @@ public class MainActivity extends Activity {
         if (scanning) stopBleScan();
         BluetoothManager manager = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
-        if (adapter == null || !adapter.isEnabled()) {
-            setConnectionStatus("Bluetooth выключен", "Включи Bluetooth и повтори поиск.", false);
+        if (adapter == null) {
+            setConnectionStatus("Bluetooth недоступен", "Не удалось получить Bluetooth-адаптер телефона.", false);
             return;
         }
         try {
@@ -353,7 +360,7 @@ public class MainActivity extends Activity {
 
             // No filters: some LED controllers advertise without a local name or
             // use service data that is not known in advance. Collect every BLE result.
-            scanner.startScan(null, settings, scanCallback);
+            scanner.startScan(new ArrayList<>(), settings, scanCallback);
             handler.removeCallbacks(stopScanTask);
             handler.postDelayed(stopScanTask, SCAN_DURATION_MS);
         } catch (SecurityException e) {
