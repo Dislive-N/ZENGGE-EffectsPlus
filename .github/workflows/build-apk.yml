@@ -38,19 +38,19 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.20.apk
+          cp app/build/outputs/apk/release/app-release.apk ZENGGE-EffectsPlus-v0.2.21.apk
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZENGGE-EffectsPlus-v0.2.20
-          path: ZENGGE-EffectsPlus-v0.2.20.apk
+          name: ZENGGE-EffectsPlus-v0.2.21
+          path: ZENGGE-EffectsPlus-v0.2.21.apk
           if-no-files-found: error
           retention-days: 30
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.20
-          name: ZENGGE Effects+ v0.2.20
+          tag_name: v0.2.21
+          name: ZENGGE Effects+ v0.2.21
           body: |
             Для стандартного профиля контроллера 0x00AD добавлена библиотека обычных заводских эффектов 1–100 через команду Symphony 0x42.
             Добавлены 10 цветовых режимов Settled Mode через команду 0x41 с настраиваемыми передним и фоновым цветами, скоростью, интенсивностью и направлением.
@@ -66,10 +66,11 @@ jobs:
             Выбор встроенного режима отправляет контроллеру один пакет E1 01 с параметрами, цветами, скоростью, плотностью и направлением; повторяющийся цикл BLE-кадров из приложения убран.
             Для подключения по MAC сначала выполняется BLE-сканирование, чтобы узнать BLE-версию и выбрать правильный транспортный заголовок; если реклама не найдена, подключение по MAC остаётся доступным, но E1-команды требуют повторного поиска.
             Плотность встроенных эффектов по умолчанию установлена на 100; в редактор добавлен отдельный регулятор яркости.
+            Все три категории редактора DIY (Обычные, Цветовые, Встроенные) теперь всегда отображаются. Для IOTBT-профиля команды стандартных 0x42/0x41 могут не поддерживаться; E1 01 остаётся целевой категорией.
             Поддержка E1 01 именно прошивкой 80.00AD.1F.0D,V10 требует проверки на физическом контроллере; CI подтверждает только сборку APK, не работу режима на ленте.
-            Имя файла: ZENGGE-EffectsPlus-v0.2.20.apk
+            Имя файла: ZENGGE-EffectsPlus-v0.2.21.apk
           draft: false
           prerelease: false
-          files: ZENGGE-EffectsPlus-v0.2.20.apk
+          files: ZENGGE-EffectsPlus-v0.2.21.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
